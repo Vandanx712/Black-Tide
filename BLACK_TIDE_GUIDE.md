@@ -30,9 +30,10 @@ Every AI agent and every `.glb` model or physics formula MUST obey these exact s
 
 ### Agent Handoff Instructions (Read Before Teaching!)
 1. **Check Section 6 (Live Progress Tracker)** first to see which Lesson the user is on.
-2. **Respect the user's background:** The user knows **JavaScript, TypeScript, and React** well and is **learning 3D game development & engine architecture**. Explicitly bridge concepts from **React / Browser DOM → 3D Engine / Linear Algebra**.
-3. **Go step-by-step and deep:** Explain *why* a formula or engine pattern works (e.g., why quaternions avoid gimbal lock, why anisotropic drag makes water feel real). Never skip ahead until the user runs the code, checks visual gizmos (`F3`), and passes the lesson's **Verification Checkpoints**.
-4. **Keep `lil-gui` & Visual Debug Gizmos (`F3`) first-class:** Whenever building physics, waves, or AI, teach visual debugging arrows/spheres alongside the math so the user can *see* forces live in 3D.
+2. **Review Section 9 (Latest Docs, Tools & Deep-Dive Physics/Engine Resources) BEFORE starting any lesson:** Check the latest official docs for the active tools/APIs (`Three.js`, `Vite`, `React`, etc.) and study the relevant Section 9 deep-dive references for that lesson's physics/engine topic (e.g., *Fix Your Timestep!* for Lesson 1, *GPU Gems / Catlike Coding Gerstner Waves* + *Jacques Kerner Boat Physics* for Lessons 2–3) so every explanation and snippet reflects modern APIs and accurate physics principles.
+3. **Respect the user's background:** The user knows **JavaScript, TypeScript, and React** well and is **learning 3D game development & engine architecture**. Explicitly bridge concepts from **React / Browser DOM → 3D Engine / Linear Algebra**.
+4. **Go step-by-step and deep:** Explain *why* a formula or engine pattern works (e.g., why quaternions avoid gimbal lock, why anisotropic drag makes water feel real). Never skip ahead until the user runs the code, checks visual gizmos (`F3`), and passes the lesson's **Verification Checkpoints**.
+5. **Keep `lil-gui` & Visual Debug Gizmos (`F3`) first-class:** Whenever building physics, waves, or AI, teach visual debugging arrows/spheres alongside the math so the user can *see* forces live in 3D.
 
 ---
 
@@ -404,9 +405,25 @@ Every real 3D engine (Unity, Unreal, Godot) boils down to 4 core pieces inside a
 - **Multiplayer & Backend (Lessons 11–12):** **Zod** (https://zod.dev/) | **Drizzle ORM** (https://orm.drizzle.team/)
 - **Blender Docs (3D Model Origin/Axis Fixes):** https://docs.blender.org/
 
-### 9.2 Free 3D & Audio Asset Sources (CC0 / Indie-Friendly)
-- **Kenney 3D Pirate Kit (CC0 `.glb` ships, cannons, forts, chests):** https://kenney.nl/assets/pirate-kit
-- **MDN Web Audio API Guide (Spatial Audio & Gain Buses):** https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API
+### 9.2 Free 3D, Texture & Audio/SFX Asset Sources (CC0 / Indie-Friendly)
+- **3D Models & Character Animations (`.glb` / `.fbx`→`.glb`):**
+  - **Kenney 3D Pirate Kit (CC0 ships, cannons, forts, chests):** https://kenney.nl/assets/pirate-kit
+  - **Quaternius (CC0 modular low-poly ships, nature & props):** https://quaternius.com/
+  - **Poly Pizza (Free low-poly `.glb` models ready for `GLTFLoader`):** https://poly.pizza/
+  - **KayKit (`itch.io` — stylized low-poly props & animated characters, CC0):** https://kaylousberg.com/
+  - **Sketchfab (Filter: Downloadable + CC0/CC-BY + glTF/GLB):** https://sketchfab.com/ *(Keep ships under `~20k–40k` triangles for smooth 60fps browser play)*
+  - **Mixamo (Free rigged character animations):** https://www.mixamo.com/ *(Exports `.fbx` — import into Blender, combine/orient, and export `.glb` for Three.js)*
+- **PBR Textures, Water Foam & Sky HDRIs:**
+  - **Poly Haven (100% CC0 wood, cloth, rock textures & Sunset/Storm/Night HDRIs):** https://polyhaven.com/
+  - **ambientCG (100% CC0 seamless PBR `Color/Normal/Roughness` maps):** https://ambientcg.com/
+- **Audio, SFX & Adaptive Music Sources (Lesson 8):**
+  - **Freesound (Filter by CC0 — ocean waves, wind, wood creaks, thunder, cannons):** https://freesound.org/
+  - **Sonniss GDC Game Audio Bundles (AAA royalty-free SFX libraries):** https://gdc.sonniss.com/ *(Archive: https://sonniss.com/gameaudiogdc)*
+  - **Kenney Audio Packs (CC0 UI clicks, gold/coin clinks, impacts):** https://kenney.nl/
+  - **Pixabay Sound Effects & Music (Royalty-free SFX + ambient/pirate music):** https://pixabay.com/sound-effects/
+  - **OpenGameArt (CC0 / CC-BY game SFX & background loops):** https://opengameart.org/
+  - **Audacity (Free audio editor to trim, loop & normalize `.ogg`/`.mp3` clips):** https://www.audacityteam.org/
+  - **MDN Web Audio API Guide (Spatial Audio & Gain Buses):** https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API
 
 ### 9.3 Deep-Dive Engine, Shader, Physics & Netcode References
 1. **Fixed-Timestep Game Loop (`Lesson 1 & 3`):**
