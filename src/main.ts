@@ -1,60 +1,61 @@
 import './style.css'
-import heroImg from './assets/hero.png'
-import typescriptLogo from './assets/typescript.svg'
-import viteLogo from './assets/vite.svg'
-import { setupCounter } from './counter.ts'
+import * as THREE from "three"
+import { OrbitControls } from 'three/examples/jsm/Addons.js'
+import { Engine } from './engine/Engine'
+import { DebugOverlay } from './engine/DebugOverLay'
+import { ShipView } from './world/ShipView'
 
-document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
-<section id="center">
-  <div class="hero">
-    <img src="${heroImg}" class="base" width="170" height="179">
-    <img src="${typescriptLogo}" class="framework" alt="TypeScript logo"/>
-    <img src="${viteLogo}" class="vite" alt="Vite logo" />
-  </div>
-  <div>
-    <h1>Get started</h1>
-    <p>Edit <code>src/main.ts</code> and save to test <code>HMR</code></p>
-  </div>
-  <button id="counter" type="button" class="counter"></button>
-</section>
+const app = document.getElementById("app")
+if (!app) throw new Error("Missing #app container")
 
-<div class="ticks"></div>
+let simTime = 0
+let debugOverlay: DebugOverlay
+const ship = new ShipView()
 
-<section id="next-steps">
-  <div id="docs">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#documentation-icon"></use></svg>
-    <h2>Documentation</h2>
-    <p>Your questions, answered</p>
-    <ul>
-      <li>
-        <a href="https://vite.dev/" target="_blank">
-          <img class="logo" src="${viteLogo}" alt="" />
-          Explore Vite
-        </a>
-      </li>
-      <li>
-        <a href="https://www.typescriptlang.org" target="_blank">
-          <img class="button-icon" src="${typescriptLogo}" alt="">
-          Learn more
-        </a>
-      </li>
-    </ul>
-  </div>
-  <div id="social">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#social-icon"></use></svg>
-    <h2>Connect with us</h2>
-    <p>Join the Vite community</p>
-    <ul>
-      <li><a href="https://github.com/vitejs/vite" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#github-icon"></use></svg>GitHub</a></li>
-      <li><a href="https://chat.vite.dev/" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#discord-icon"></use></svg>Discord</a></li>
-      <li><a href="https://x.com/vite_js" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#x-icon"></use></svg>X.com</a></li>
-      <li><a href="https://bsky.app/profile/vite.dev" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#bluesky-icon"></use></svg>Bluesky</a></li>
-    </ul>
-  </div>
-</section>
+const engine = new Engine(app, {
+  onBeforeFrame: () => debugOverlay.stats.begin(),
+  onFixedUpdate: (dt) => {
+    simTime += dt
+    if (debugOverlay.state.autoTestMotion) {
+      ship.root.position.y = Math.sin(simTime * 1.8) * 0.25;
+      ship.root.rotation.z = Math.sin(simTime * 1.3) * 0.05;
+      ship.root.rotation.y += 0.25 * dt;
+    }
+  },
+  onRender: (_alpha) => {
+    controls.update()
+  },
+  onAfterFrame: () => debugOverlay.stats.end()
+})
 
-<div class="ticks"></div>
-<section id="spacer"></section>
-`
+// Lighting (Sun + Sky/Sea bounce)  
+const hemiLight = new THREE.DirectionalLight(0x0b3954, 0.85)
+engine.scene.add(hemiLight)
 
-setupCounter(document.querySelector<HTMLButtonElement>('#counter')!)
+const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.2)
+sunLight.position.set(35, 50, 25)
+sunLight.castShadow = true
+sunLight.shadow.mapSize.set(1024, 1024)
+engine.scene.add(sunLight)
+
+// Temporary calm reference sea at y = 0 (replaced by Gerstner Shader in Lesson 2!)   
+const seaRef = new THREE.Mesh(
+  new THREE.PlaneGeometry(400, 400),
+  new THREE.MeshStandardMaterial({ color: 0x0f4c75, roughness: 0.35, metalness: 0.1 })
+)
+seaRef.rotation.x = -Math.PI / 2
+seaRef.receiveShadow = true
+engine.scene.add(seaRef)
+
+const grid = new THREE.GridHelper(120,24,0x322b8,0x1b3a57)
+grid.position.y = 0.02
+engine.scene.add(grid)
+
+engine.scene.add(ship.root)
+// OrbitControls for Lesson 1 inspection 
+const controls = new OrbitControls(engine.camera,engine.renderer.domElement)
+controls.enableDamping = true
+controls.target.set(0,2,0)
+
+debugOverlay = new DebugOverlay(engine,ship)
+engine.start()
