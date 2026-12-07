@@ -268,7 +268,7 @@ Black-Tide/
 > **Rule:** Mark `[x]` ONLY after the user writes & runs the code, verifies all checkpoints (including `F3` debug gizmos), and understands *why* it works.
 > **Note for AI Mentors:** Sections **7+** below hold detailed study guides for active lessons. Expand the next lesson's full study guide as the user reaches it.
 
-- [ ] **Lesson 1 — Custom 3D Engine Core, Scene Graph & Normalized Ship Hierarchy**
+- [x] **Lesson 1 — Custom 3D Engine Core, Scene Graph & Normalized Ship Hierarchy**
   - *Learn:* `WebGLRenderer`, `PerspectiveCamera`, `Scene`, `THREE.Group` hierarchy, fixed-timestep `Engine` loop (`accumulator` + `FIXED_DT`), Coordinate Standard (`Y-up`, `-Z` bow, waterline pivot), `lil-gui` + `stats.js`, `GLTFLoader` + fallback procedural ship mesh.
   - *Tips:* Never scale/rotate raw `.glb` meshes inside physics code—wrap every loaded model inside a normalized root `THREE.Group` once on load so `-Z` is always forward. Keep `stats.js` visible from Lesson 1 to build performance habits early.
   - *Build:* `Engine.ts`, `DebugOverlay.ts`, and `ShipView.ts` (3D ship with Hull, Masts, Sails, Port/Starboard cannons, and orbital studio lighting).
@@ -362,6 +362,39 @@ Every real 3D engine (Unity, Unreal, Godot) boils down to 4 core pieces inside a
 3. **Orientation Proof:** With `AxesHelper` toggled on, the ship's pointed **Bow** faces **`-Z`** (opposite the Blue `+Z` axis), **Starboard** is Red (`+X`), and **Up** is Green (`+Y`).
 4. **Hierarchy Proof:** Rotating the parent `ShipGroup` smoothly rotates Hull, Masts, Sails, and Cannons together as one rigid assembly, and resizing the browser window cleanly updates camera aspect ratio and renderer size.
 5. **Coding Mini-Challenge:** Add a second `OrbitControls` debug toggle in `lil-gui` and build a simple procedural fallback ship (tapered hull + 2 masts + angled sails + 4 side cannons) in `ShipView.ts` so the engine runs even before loading external `.glb` models.
+
+---
+
+## 7B. LESSON 2 — Gerstner Wave Ocean Shader & 4-Point Buoyancy
+
+> **Goal:** Replace the flat reference sea plane with a living 3D ocean driven by **Gerstner Waves** on the GPU, mirror the **exact same wave math** in pure TypeScript (`src/sim/`), and float the ship naturally using **4-Point Hull Buoyancy** verified with `F3` debug spheres.
+
+### 7B.1 Single Source of Wave Truth (GPU ↔ CPU Sync)
+If the GPU draws waves one way and the ship's physics computes another, the ship will float in mid-air or sink through crests.
+1. Define a pure TS `WaveParams` array (start with **3–4 Gerstner wave octaves**):
+   - `direction: [number, number]` (normalized XZ travel direction)
+   - `steepness: number` (`0.0–1.0`, sum of steepnesses should stay `< 1.0` so wave peaks don't loop inside themselves!)
+   - `wavelength: number` (meters between crests, e.g. `28m`, `17m`, `9m`)
+2. **Pure TS (`src/sim/math/WaveSystem.ts`):** Zero `three` or DOM imports! Evaluates `sampleWaveAt(x, z, time, out)` using the exact same `WaveParams`.
+3. **GLSL Shader (`src/world/OceanMesh.ts`):** Pass the same `WaveParams` via `ShaderMaterial` `uniforms` (`uWaves`, `uTime`) so the vertex shader displaces a high-segment ocean grid identically.
+
+### 7B.2 4-Point Hull Buoyancy (Heave, Pitch & Roll)
+Instead of hardcoding `Math.sin(time)`, sample wave height at 4 world-space points around the ship hull every `fixedUpdate`:
+- **Bow** `(0, 0, -halfLength)`
+- **Stern** `(0, 0, +halfLength)`
+- **Port** `(-halfWidth, 0, 0)`
+- **Starboard** `(+halfWidth, 0, 0)`
+From those 4 heights:
+- **Heave (`y`):** Average of the 4 wave heights minus draft offset.
+- **Pitch (`rotation.x`):** `Math.atan2(bowY - sternY, hullLength)` (bow higher than stern = positive pitch up!).
+- **Roll (`rotation.z`):** `Math.atan2(starboardY - portY, hullWidth)` (positive `rotation.z` lifts `+X` Starboard up!).
+
+### 7B.3 Lesson 2 Verification Checkpoints (Before Lesson 3!)
+1. **Pure Sim Separation:** `src/sim/math/WaveSystem.ts` compiles with zero `three` or `window` imports.
+2. **Living Ocean Shader:** `OceanMesh.ts` renders moving 3D Gerstner swells with depth/crest color variation + Fresnel reflection.
+3. **GPU ↔ CPU Sync Proof (`F3` Gizmos):** Toggle `F3` to render 4 small debug spheres at `(bowX, waveY, bowZ)`, `(sternX, waveY, sternZ)`, `(portX, waveY, portZ)`, `(starboardX, waveY, starboardZ)`—every sphere must kiss the rendered water surface smoothly!
+4. **Natural Rocking:** Turning off `autoTestMotion` and rotating the ship manually (`Y` yaw) makes Pitch & Roll adapt realistically to wave direction without gimbal-lock flips.
+5. **Live Tuning:** `lil-gui` sliders for wave `steepness` / `amplitudeScale` update both the shader uniforms and `WaveSystem` in real time.
 
 ---
 

@@ -5,6 +5,12 @@ export class ShipView {
     public readonly axesHelper = new THREE.AxesHelper(12)
 
     private readonly hullMaterials: THREE.MeshStandardMaterial[] = []
+    public readonly sailRig = new THREE.Group()
+    public readonly rudderPivot = new THREE.Group()
+    public readonly bowLantern = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.65, 0.45),
+        new THREE.MeshStandardMaterial({ color: 0xffcc66, emissive: 0xffaa33, emissiveIntensity: 2 })
+    )
 
     constructor() {
         this.root.name = "ShipRoot"
@@ -57,6 +63,11 @@ export class ShipView {
         bowsprit.position.set(0, 2.1, -8.5)
         this.root.add(bowsprit)
 
+        this.bowLantern.position.set(0, 2.6, -10.5)
+        const lanternLight = new THREE.PointLight(0xffaa33, 7, 20)
+        this.bowLantern.add(lanternLight) // light rides inside lantern mesh!
+        this.root.add(this.bowLantern)
+
         // 4. Quarterdeck (Stern +Z) 
         const quaterdeck = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.1, 3.2), darkWood)
         quaterdeck.position.set(0, 2.15, 4.0)
@@ -65,42 +76,61 @@ export class ShipView {
 
         // 5. Main Mast & Billowing Sail                                                                                             
         const mainMast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 11.5, 10), darkWood);
-        mainMast.position.set(0, 7.2, -0.5);
+        mainMast.position.set(0, 5.75, 0)
         mainMast.castShadow = true;
-        this.root.add(mainMast);
 
         const mainSail = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 6.2, 8, 8), sailCloth);
-        mainSail.position.set(0, 7.6, -0.8);
+        mainSail.position.set(0, 6.0, -0.3)
         mainSail.castShadow = true;
-        this.root.add(mainSail);
 
-        const cannonGeo = new THREE.CylinderGeometry(0.16,0.22,1.5,8)
-        const cannonZOffsets = [-2.2,1.2]
+        const secMast = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 5.5, 8), darkWood)
+        secMast.position.set(0, 13.0, 0)
+        const secSail = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 4.2, 8, 8), sailCloth)
+        secSail.position.set(0, 13.0, -0.3)
+ 
+        this.sailRig.position.set(0, 1.6, -0.5)
+        this.root.add(this.sailRig)
+        this.sailRig.add(mainMast, mainSail, secMast, secSail)
 
-        for(const zPos of cannonZOffsets){
-            const portCannon = new THREE.Mesh(cannonGeo,iron)
+
+        this.rudderPivot.position.set(0, 0.3, 5.75)
+        const rudderBlade = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.1), darkWood)
+        rudderBlade.position.set(0, 0, 0.55) // offset +Z so hinge is at rudderPivot origin
+        this.rudderPivot.add(rudderBlade)
+        this.root.add(this.rudderPivot)
+
+        const cannonGeo = new THREE.CylinderGeometry(0.16, 0.22, 1.5, 8)
+        const cannonZOffsets = [-2.2, 1.2]
+
+        for (const zPos of cannonZOffsets) {
+            const portCannon = new THREE.Mesh(cannonGeo, iron)
             portCannon.rotation.z = Math.PI / 2
-            portCannon.position.set(-2.1,1.9,zPos)
+            portCannon.position.set(-2.1, 1.9, zPos)
             portCannon.castShadow = true
             this.root.add(portCannon)
 
-            const startboardCannon = new THREE.Mesh(cannonGeo,iron)
-            startboardCannon.rotation.z = -Math/2
+            const startboardCannon = new THREE.Mesh(cannonGeo, iron)
+            startboardCannon.rotation.z = -Math.PI / 2
             startboardCannon.castShadow = true
+            startboardCannon.position.set(2.2,1.9,zPos)
             this.root.add(startboardCannon)
         }
     }
 
-    public dispose():void{
-        this.root.traverse((obj)=>{
-            if(obj instanceof THREE.Mesh){
-                obj.geometry.dispose()
-                if(Array.isArray(obj.material)){
-                    obj.material.forEach((m)=>m.dispose())
-                }else{
-                    obj.material.dispose()
+    public dispose(): void {
+        const geometries = new Set<THREE.BufferGeometry>()
+        const materials = new Set<THREE.Material>()
+        this.root.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+                geometries.add(obj.geometry)
+                if (Array.isArray(obj.material)) {
+                    obj.material.forEach((m) => m.dispose())
+                } else {
+                    materials.add(obj.material)
                 }
             }
         })
+        geometries.forEach((g)=>g.dispose())
+        materials.forEach((m)=>m.dispose())
     }
 }
