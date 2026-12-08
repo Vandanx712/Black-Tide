@@ -273,12 +273,12 @@ Black-Tide/
   - *Tips:* Never scale/rotate raw `.glb` meshes inside physics code—wrap every loaded model inside a normalized root `THREE.Group` once on load so `-Z` is always forward. Keep `stats.js` visible from Lesson 1 to build performance habits early.
   - *Build:* `Engine.ts`, `DebugOverlay.ts`, and `ShipView.ts` (3D ship with Hull, Masts, Sails, Port/Starboard cannons, and orbital studio lighting).
 
-- [ ] **Lesson 2 — Gerstner Wave Ocean Shader & 4-Point Buoyancy**
-  - *Learn:* Custom GLSL `ShaderMaterial` (Vertex displacement + Fragment Fresnel/foam lighting), mirroring GPU wave math in pure TS `WaveSystem.getWaveHeight(x, z, t)`, 4-point hull sampling (Bow/Stern/Port/Starboard) to compute **Heave, Pitch, and Roll** without gimbal lock.
+- [x] **Lesson 2 — Gerstner Wave Ocean Shader & 4-Point Buoyancy**
+  - *Learn:* Custom GLSL `ShaderMaterial` (Vertex displacement + Fragment Fresnel/foam lighting), mirroring GPU wave math in pure TS `WaveSystem.getWaveHeight(x, z, t)`, 4-point hull sampling (Bow/Stern/Port/Starboard) to compute **Heave, Pitch, and Roll** without gimbal lock. *(Adapted to ultra-fast 2-triangle stylized Caribbean fragment-ripple shader + `WaveSystem` buoyancy for locked 60+ FPS!)*
   - *Tips:* Start with **3 Gerstner waves** shared via a single `WaveParams` config array exported to both shader uniforms and CPU math. Use `F3` debug spheres at the 4 sample points to visually verify the ship rides the exact rendered waves!
   - *Build:* `OceanMesh.ts` + `WaveSystem.ts` + floating rocking ship on a living 3D sea.
 
-- [ ] **Lesson 3 — Real Naval Physics Engine (Mass, Keel Drag, Wind & Anchor Drift)**
+- [x] **Lesson 3 — Real Naval Physics Engine (Mass, Keel Drag, Wind & Anchor Drift)**
   - *Learn:* Anisotropic keel drag (forward vs. lateral dot-product projection), quadratic water resistance, Point-of-Sail wind curves + rigging types, discrete sail steps (`W/S`), speed-scaled rudder + angular inertia, and *Sea of Thieves* quick-drop anchor drift (`Space`).
   - *Tips:* Write unit tests (`vitest`) for `WindSystem` and `ShipPhysics` in `src/sim/`! Use `F3` `ArrowHelper` gizmos for Velocity (green), Heading (white), Wind (yellow), and Lateral Keel Force (red) while tuning curves live in `lil-gui`.
   - *Build:* Pure TS `src/sim/ShipPhysics.ts` + `WindSystem.ts` + stern wake foam particles + live `lil-gui` tuning sliders.
@@ -395,6 +395,56 @@ From those 4 heights:
 3. **GPU ↔ CPU Sync Proof (`F3` Gizmos):** Toggle `F3` to render 4 small debug spheres at `(bowX, waveY, bowZ)`, `(sternX, waveY, sternZ)`, `(portX, waveY, portZ)`, `(starboardX, waveY, starboardZ)`—every sphere must kiss the rendered water surface smoothly!
 4. **Natural Rocking:** Turning off `autoTestMotion` and rotating the ship manually (`Y` yaw) makes Pitch & Roll adapt realistically to wave direction without gimbal-lock flips.
 5. **Live Tuning:** `lil-gui` sliders for wave `steepness` / `amplitudeScale` update both the shader uniforms and `WaveSystem` in real time.
+
+---
+
+## 7C. LESSON 3 — Real Naval Physics Engine (Mass, Keel Drag, Wind & Anchor Drift)
+
+> **Goal:** Replace Lesson 2's fake `forwardSpeed` slider with a true **Pure-TypeScript Naval Physics Engine** in `src/sim/` (`WindSystem.ts` + `ShipPhysics.ts`), complete with anisotropic keel drag, Point-of-Sail wind thrust, `W/S` sail steps, `A/D` speed-scaled rudder, `Space` quick-drop anchor drift, `vitest` unit tests, and `F3` 3D vector arrows!
+
+### 7C.1 Pure Simulation Architecture (`src/sim/`)
+Keep **zero `three` or `window` imports** inside `src/sim/`:
+1. `src/sim/constants/ShipSpecs.ts` — Sloop / Brigantine / Galleon specs (mass, sail multipliers, rudder turn rate, drag coefficients).
+2. `src/sim/math/WindSystem.ts` — Global wind vector (`angleRad`, `speedKnots`) + `getPointOfSailFactor(headingRad, windAngleRad)` curve ("In Irons" `~0.22×` headwind, crisp `0.85–1.10×` beam reach, `1.25×` tailwind).
+3. `src/sim/entities/ShipPhysics.ts` — `ShipSimState` + `ShipInput` + `stepShipPhysics(state, input, wind, dt)`:
+   - **Sail State (`W/S`):** Discrete `0% (Furled)` ↔ `50% (Battle)` ↔ `100% (Full)`.
+   - **Anisotropic Keel Drag:** Project `(vx, vz)` onto ship's local `forward` and `right` unit vectors:
+     - Low forward drag (`c_fwd`) → smooth coasting glide.
+     - High lateral drag (`c_lat ≈ 8× c_fwd`) → hull carves through turns instead of sliding sideways like ice!
+   - **Speed-Scaled Rudder + Angular Inertia:** Rudder torque scales with forward water flow (`clamp(|v_fwd| / 5.0, 0.15, 1.0)`), smoothly accelerating/damping `angularVel`.
+   - **Anchor (`Space`):** Quick-drop spikes stern drag + boosts yaw pivot for a `180°` broadside clubhaul drift; raising takes `~2.5s`.
+
+### 7C.2 Lesson 3 Verification Checkpoints (Before Lesson 4!)
+1. **Pure Unit Tests (`vitest`):** `WindSystem` and `ShipPhysics` pass deterministic headless tests (`In Irons` slows, beam/tailwind accelerates, lateral velocity decays much faster than forward velocity).
+2. **No Ice Skating:** Turning hard (`A/D`) at full sail visibly carves an arc and heels the ship outward/inward instead of sliding sideways endlessly.
+3. **Clubhaul Anchor Turn:** Dropping anchor (`Space`) at speed whips the stern around into a tight `180°` broadside turn.
+4. **`F3` Force Arrows:** `ArrowHelper` gizmos clearly show **Heading (white)**, **Velocity (green)**, **Wind (yellow)**, and **Lateral Keel Drag (red)** live in 3D!
+
+---
+
+## 7D. LESSON 4 — Dynamic Camera Modes & Spline Cutscene Director
+
+> **Goal:** Replace temporary `OrbitControls` with a dedicated **`CameraDirector`** (`src/engine/CameraDirector.ts`) that seamlessly blends **Behind-Stern (`18m`) ↔ Tactical 3/4 Overview (`95m`)**, supports **Right-Drag Free Orbit**, **`C` On-Deck Helm view**, and plays **Spline-driven Cutscenes (`CatmullRomCurve3`)** with slow-motion `timeScale` & letterbox bars!
+
+### 7D.1 Core Camera Architecture
+1. **3 Camera Modes:**
+   - `FOLLOW_SAIL`: Mouse Wheel smoothly zooms `zoomDist` (`18m → 95m`). Closer = low behind-stern *Sea of Thieves* camera; farther = higher *Sid Meier's Pirates!* 3/4 tactical angle (pitch angle ramps smoothly with distance!). Right-Click + Drag orbits around the ship (`orbitYawOffset`, `orbitPitchOffset`).
+   - `DECK_HELM` (`C` toggle): Snaps smoothly onto the quarterdeck behind the wheel looking over the bow & masts, pitching/rolling slightly with the ship!
+   - `CUTSCENE` (`P` replay): Follows two `THREE.CatmullRomCurve3` splines (`positionCurve` & `lookAtCurve`) with `easeInOutCubic` progress, optional `Engine.timeScale`, and restores `FOLLOW_SAIL` when finished.
+2. **Frame-Rate-Independent Exponential Damping:**
+   Never do `pos.lerp(target, 0.1)` (that runs 2.4× faster at 144Hz than 60Hz!). Always use:
+   ```ts
+   const t = 1 - Math.exp(-dampingSpeed * dt);
+   currentPos.lerp(desiredPos, t);
+   ```
+3. **Never Clip Underwater:**
+   In `FOLLOW_SAIL` and `CUTSCENE`, clamp `camera.position.y >= getWaveHeightAt(camX, camZ, simTime) + 1.5`.
+
+### 7D.2 Lesson 4 Verification Checkpoints (Before Lesson 5!)
+1. **Seamless Scroll Zoom:** Mouse wheel smoothly transitions from behind-the-stern (`~18m`) up to tactical 3/4 (`~95m`) without jitter or clipping underwater.
+2. **Right-Drag Orbit:** Holding Right Mouse Button & dragging orbits freely around the moving ship while sailing (`W/A/S/D`), without hijacking ship steering.
+3. **On-Deck Helm (`C`):** Pressing `C` toggles smoothly between `FOLLOW_SAIL` and `DECK_HELM` on the quarterdeck.
+4. **Harbor Flyover Cutscene (`P`):** Pressing `P` plays a smooth `CatmullRomCurve3` flyover around the ship (with subtle `timeScale` + CSS letterbox bars) and returns cleanly to gameplay control!
 
 ---
 

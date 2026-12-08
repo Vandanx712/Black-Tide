@@ -1,0 +1,158 @@
+import { SHIP_SPECS, type ShipClassId, type ShipSpec } from "../constants/ShipSpecs";
+import { getPointOfSailFactor, type WindState } from "../math/WindSystem";
+
+export type SailLevel = 0 | 0.5 | 1
+
+export interface ShipInput {
+    steer: number
+}
+
+export interface ShipSimState {
+    shipClass: ShipClassId;
+    x: number;
+    z: number;
+    yaw: number;
+    vx: number;
+    vz: number;
+    angularVel: number;
+
+    sailLevel: SailLevel;
+    rudderAngle: number;       // smoothed visual rudder (-1..+1)                                                                                                            
+
+    anchorDropped: boolean;
+    anchorRaising: boolean;
+    anchorRaiseProgress: number; // 0..1 over 2.5s
+
+    // Telemetry & F3 Debug Force Outputs (zero-alloc)                                                                                                                       
+    forwardSpeed: number;
+    lateralSpeed: number;
+    pointOfSailFactor: number;
+    turnHeel: number;          // visual roll lean during turns                                                                                                              
+    keelForceX: number;        // lateral keel resistance vector for F3 red arrow                                                                                            
+    keelForceZ: number;
+}
+
+const ANCHOR_RAISE_DURATION = 2.5;
+
+export function createShipSimState(shipClass: ShipClassId = 'sloop'): ShipSimState {
+    return {
+        shipClass,
+        x: 0,
+        z: 0,
+        yaw: 0,
+        vx: 0,
+        vz: 0,
+        angularVel: 0,
+        sailLevel: 0.5,
+        rudderAngle: 0,
+        anchorDropped: false,
+        anchorRaising: false,
+        anchorRaiseProgress: 0,
+        forwardSpeed: 0,
+        lateralSpeed: 0,
+        pointOfSailFactor: 1,
+        turnHeel: 0,
+        keelForceX: 0,
+        keelForceZ: 0,
+    };
+}
+
+export function stepSailLevel(state: ShipSimState, deltaSteps: 1 | -1): void {
+    const levels: readonly SailLevel[] = [0, 0.5, 1];
+    const idx = levels.indexOf(state.sailLevel);
+    const next = Math.max(0, Math.min(2, idx + deltaSteps));
+    state.sailLevel = levels[next];
+}
+
+export function toggleAnchor(state: ShipSimState): void {
+    if (!state.anchorDropped) {
+        // Quick-drop immediately!                                                                                                                                             
+        state.anchorDropped = true;
+        state.anchorRaising = false;
+        state.anchorRaiseProgress = 0;
+    } else if (!state.anchorRaising) {
+        // Start 2.5s winch raise
+        state.anchorRaising = true;
+        state.anchorRaiseProgress = 0;
+    }
+}
+
+export function stepShipPhysics(
+    state: ShipSimState,
+    input: ShipInput,
+    wind: WindState,
+    dt: number,
+    extraMassKg = 0
+): void {
+    const spec: ShipSpec = SHIP_SPECS[state.shipClass];
+    const totalMass = spec.baseMassKg + extraMassKg;
+
+    // 1. Anchor winch raise timer                                                                                                                                           
+    if (state.anchorDropped && state.anchorRaising) {
+        state.anchorRaiseProgress += dt / ANCHOR_RAISE_DURATION;
+        if (state.anchorRaiseProgress >= 1) {
+            state.anchorDropped = false;
+            state.anchorRaising = false;
+            state.anchorRaiseProgress = 0;
+        }
+    }
+
+    // 2. Ship local basis (-Z is Bow at yaw = 0, +X is Starboard)                                                                                                           
+    const fwdX = -Math.sin(state.yaw);
+    const fwdZ = -Math.cos(state.yaw);
+    const rightX = Math.cos(state.yaw);
+    const rightZ = -Math.sin(state.yaw);
+
+    // 3. Project world velocity onto Forward & Lateral keel axes                                                                                                            
+    let vFwd = state.vx * fwdX + state.vz * fwdZ;
+    const vLat = state.vx * rightX + state.vz * rightZ;
+
+    // 4. Wind & Sail thrust along Forward axis                                                                                                                              
+    const posFactor = getPointOfSailFactor(state.yaw, wind, spec);
+    state.pointOfSailFactor = posFactor;
+
+    const sailActive = state.anchorDropped ? 0 : state.sailLevel;
+    const thrustAccel = (spec.maxSailForce * sailActive * posFactor * wind.strength) / totalMass;
+
+    // Quadratic forward water drag (naturally caps top speed ~16/14/11.5 m/s)                                                                                               
+    const anchorMul = state.anchorDropped ? spec.anchorDragMultiplier : 1.0;
+    const fwdDragAccel =
+        (0.15 * spec.forwardDrag * anchorMul) * vFwd +
+        (0.012 * spec.forwardDrag * anchorMul) * vFwd * Math.abs(vFwd);
+
+    vFwd += (thrustAccel - fwdDragAccel) * dt;
+
+    // 5. Anisotropic Lateral Keel Drag (exponential decay prevents overshoot)                                                                                               
+    const latDecay = Math.exp(-spec.lateralDrag * 0.45 * dt);
+    const nextVLat = vLat * latDecay;
+    const deltaVLatPerSec = (nextVLat - vLat) / dt;
+
+    // Store keel force direction for F3 red debug arrow                                                                                                                     
+    state.keelForceX = rightX * deltaVLatPerSec;
+    state.keelForceZ = rightZ * deltaVLatPerSec;
+
+    // Reconstruct world velocity                                                                                                                                            
+    state.vx = fwdX * vFwd + rightX * nextVLat;
+    state.vz = fwdZ * vFwd + rightZ * nextVLat;
+    state.forwardSpeed = vFwd;
+    state.lateralSpeed = nextVLat;
+
+    // 6. Smooth rudder + Speed-scaled steering + Clubhaul anchor turn boost                                                                                                 
+    const rudderBlend = 1 - Math.exp(-7.0 * dt);
+    state.rudderAngle += (input.steer - state.rudderAngle) * rudderBlend;
+
+    const flowFactor = Math.min(1.0, Math.max(0.18, Math.abs(vFwd) / 6.0));
+    const clubhaulBoost = state.anchorDropped && Math.abs(vFwd) > 2.5 ? 1.75 : 1.0;
+    const yawTorque = state.rudderAngle * spec.rudderTorque * flowFactor * clubhaulBoost;
+
+    state.angularVel += (yawTorque - spec.angularDrag * 0.65 * state.angularVel) * dt;
+    state.yaw += state.angularVel * dt;
+
+    // Integrate world position                                                                                                                                              
+    state.x += state.vx * dt;
+    state.z += state.vz * dt;
+
+    // Subtle banking heel during high-speed turns                                                                                                                           
+    const speedRatio = Math.min(1, Math.abs(vFwd) / 10);
+    state.turnHeel = -state.angularVel * speedRatio * 0.14;
+}     

@@ -38,7 +38,7 @@ export class Engine{
         this.camera = new THREE.PerspectiveCamera(55, width / height, 0.5, 5000)
         this.camera.position.set(18,12,24)
 
-        this.renderer = new THREE.WebGLRenderer({antialias:true})
+        this.renderer = new THREE.WebGLRenderer({antialias:true,powerPreference:"high-performance"})
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,2))
         this.renderer.setSize(width,height)
         this.renderer.shadowMap.enabled = true
