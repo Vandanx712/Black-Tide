@@ -1,6 +1,5 @@
 import './style.css'
 import * as THREE from "three"
-import { OrbitControls } from 'three/examples/jsm/Addons.js'
 import { Engine } from './engine/Engine'
 import { DebugOverlay } from './engine/DebugOverLay'
 import { ShipView } from './world/ShipView'
@@ -10,6 +9,9 @@ import { InputManager } from './engine/InputManager'
 import { createWindState } from './sim/math/WindSystem'
 import { SHIP_SPECS } from './sim/constants/ShipSpecs'
 import { createShipSimState, stepSailLevel, stepShipPhysics, toggleAnchor, type ShipInput } from './sim/entities/ShipPhysics'
+import { CameraDirector } from './engine/CameraDirector'
+import { ArchipelagoView } from './world/ArchipelagoView'
+import { createArchipelago } from './sim/world/ArchipelagoGen'
 
 const app = document.getElementById("app")
 if (!app) throw new Error("Missing #app container")
@@ -33,12 +35,15 @@ buoyancyGroup.add(bowSphere, sternSphere, portSphere, starboardSphere);
 
 const wind = createWindState(Math.PI * 0.25, 1.0);
 const shipSim = createShipSimState('sloop');
+const world = createArchipelago(1715)
 const shipInput: ShipInput = { steer: 0 };
 
 // 2. Register discrete one-shot actions (W / S sails, Space anchor)                                                                                                       
 input.onPress('KeyW', () => stepSailLevel(shipSim, 1));
 input.onPress('KeyS', () => stepSailLevel(shipSim, -1));
 input.onPress('Space', () => toggleAnchor(shipSim));
+input.onPress('KeyC', () => cameraDirector.togglePreset());
+input.onPress('KeyP', () => cameraDirector.playIntroCutscene(shipSim.x, shipSim.z, shipSim.yaw));
 
 const tmpArrowDir = new THREE.Vector3(0, 0, -1);
 
@@ -60,18 +65,9 @@ const engine = new Engine(app, {
     const steerRight = input.isDown('KeyD') || input.isDown('ArrowRight') ? 1 : 0;
     shipInput.steer = steerLeft - steerRight;
 
-    // 2. Step naval physics & track displacement for camera follow                                                                                                        
-    const prevX = shipSim.x;
-    const prevZ = shipSim.z;
     stepShipPhysics(shipSim, shipInput, wind, dt);
-    const deltaX = shipSim.x - prevX;
-    const deltaZ = shipSim.z - prevZ;
 
-    // Keep OrbitControls & Ocean centered with the sailing ship                                                                                                           
-    controls.target.x += deltaX;
-    controls.target.z += deltaZ;
-    engine.camera.position.x += deltaX;
-    engine.camera.position.z += deltaZ;
+
     ocean.mesh.position.set(shipSim.x, 0, shipSim.z);
 
     // 3. Apply horizontal physics + 4-point wave buoyancy                                                                                                                 
@@ -141,13 +137,26 @@ const engine = new Engine(app, {
       }
     }
   },
-  onRender: (_alpha) => {
+  onRender: (_alpha, frameDt) => {
+    cameraDirector.update(
+      ship.root,
+      shipSim.x,
+      buoyancyPose.y,
+      shipSim.z,
+      shipSim.yaw,
+      simTime,
+      debugOverlay.state.waveScale,
+      frameDt
+    );
     ocean.update(simTime, debugOverlay.state.waveScale, debugOverlay.state.oceanWireframe);
-    controls.update();
   },
   onAfterFrame: () => debugOverlay.stats.end()
 })
 
+const cameraDirector = new CameraDirector(engine.camera, engine.renderer.domElement, (active) => {
+  engine.timeScale = active ? 0.65 : 1.0
+  document.body.classList.toggle("cutscene-active", active)
+})
 
 vectorsGroup.add(headingArrow, velocityArrow, windArrow, keelArrow);
 engine.scene.add(vectorsGroup);
@@ -162,15 +171,14 @@ sunLight.castShadow = true
 sunLight.shadow.mapSize.set(1024, 1024)
 engine.scene.add(sunLight)
 
-const ocean = new OceanMesh(2600)
+const archipelagoView = new ArchipelagoView(world);
+engine.scene.add(archipelagoView.root);
+
+const ocean = new OceanMesh(2600,world)
 engine.scene.add(ocean.mesh)
 
 engine.scene.add(ship.root)
 engine.scene.add(buoyancyGroup)
-// OrbitControls for Lesson 1 inspection 
-const controls = new OrbitControls(engine.camera, engine.renderer.domElement)
-controls.enableDamping = true
-controls.target.set(0, 2, 0)
 
 debugOverlay = new DebugOverlay(engine, ship, shipSim, wind)
 engine.start()

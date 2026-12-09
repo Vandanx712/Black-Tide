@@ -16,6 +16,7 @@ export interface ShipSpec {
     tailwindEfficiency: number; // Galleon dominates tailwinds!                                                                                                              
     halfLength: number;
     halfWidth: number;
+    draftMeters:number
 }
 
 export const SHIP_SPECS: Record<ShipClassId, ShipSpec> = {
@@ -34,6 +35,7 @@ export const SHIP_SPECS: Record<ShipClassId, ShipSpec> = {
         tailwindEfficiency: 1.15,
         halfLength: 5.5,
         halfWidth: 2.0,
+        draftMeters: 2.0
     },
     brigantine: {
         id: 'brigantine',
@@ -50,6 +52,7 @@ export const SHIP_SPECS: Record<ShipClassId, ShipSpec> = {
         tailwindEfficiency: 1.22,
         halfLength: 7.5,
         halfWidth: 2.6,
+        draftMeters: 3.8
     },
     galleon: {
         id: 'galleon',
@@ -66,5 +69,6 @@ export const SHIP_SPECS: Record<ShipClassId, ShipSpec> = {
         tailwindEfficiency: 1.32,
         halfLength: 10.5,
         halfWidth: 3.4,
+        draftMeters: 6.2
     },
 };

@@ -1,0 +1,232 @@
+import * as THREE from 'three';
+import { getWaveHeightAt } from '../sim/math/WaveSystem';
+
+export type CameraPreset = 'TACTICAL' | 'HULL';
+export type CameraMode = CameraPreset | 'CUTSCENE';
+
+interface PresetSpec {
+    distance: number;
+    pitch: number;
+    lookAhead: number;
+    lookHeight: number;
+}
+
+const PRESETS: Record<CameraPreset, PresetSpec> = {
+    // Sid Meier's Pirates! high 3/4 tactical overview
+    TACTICAL: { distance: 60, pitch: 0.84, lookAhead: 1.5, lookHeight: 1.6 },
+    // Sea of Thieves close low hull chase angle
+    HULL: { distance: 21, pitch: 0.26, lookAhead: 6.0, lookHeight: 3.0 },
+};
+
+function lerp(a: number, b: number, t: number): number {
+    return a + (b - a) * t;
+}
+
+function easeInOutCubic(t: number): number {
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+export class CameraDirector {
+    public preset: CameraPreset = 'TACTICAL';
+    public mode: CameraMode = 'TACTICAL';
+
+    public orbitYawOffset = 0;
+    public orbitPitchOffset = 0;
+
+    private currentDistance = PRESETS.TACTICAL.distance;
+    private currentPitch = PRESETS.TACTICAL.pitch;
+    private currentLookAhead = PRESETS.TACTICAL.lookAhead;
+    private currentLookHeight = PRESETS.TACTICAL.lookHeight;
+
+    private readonly camera: THREE.PerspectiveCamera;
+    private readonly domElement: HTMLElement;
+
+    private readonly smoothedPos = new THREE.Vector3(0, 42, 42);
+    private readonly smoothedTarget = new THREE.Vector3(0, 2, 0);
+    private readonly desiredPos = new THREE.Vector3();
+    private readonly desiredTarget = new THREE.Vector3();
+
+    private isRightDragging = false;
+    private lastMouseX = 0;
+    private lastMouseY = 0;
+
+    private posCurve: THREE.CatmullRomCurve3 | null = null;
+    private lookCurve: THREE.CatmullRomCurve3 | null = null;
+    private cutsceneElapsed = 0;
+    private cutsceneDuration = 5.5;
+    private onCutsceneToggle?: (active: boolean) => void;
+
+    constructor(
+        camera: THREE.PerspectiveCamera,
+        domElement: HTMLElement,
+        onCutsceneToggle?: (active: boolean) => void
+    ) {
+        this.camera = camera;
+        this.domElement = domElement;
+        this.onCutsceneToggle = onCutsceneToggle;
+
+        this.domElement.addEventListener('mousedown', this.handleMouseDown);
+        window.addEventListener('mousemove', this.handleMouseMove);
+        window.addEventListener('mouseup', this.handleMouseUp);
+        this.domElement.addEventListener('contextmenu', this.handleContextMenu);
+    }
+
+    public setPreset(preset: CameraPreset): void {
+        this.preset = preset;
+        this.orbitYawOffset = 0;
+        this.orbitPitchOffset = 0;
+        if (this.mode !== 'CUTSCENE') {
+            this.mode = preset;
+        }
+    }
+
+    public togglePreset(): void {
+        this.setPreset(this.preset === 'TACTICAL' ? 'HULL' : 'TACTICAL');
+    }
+
+    /** Plays sweeping intro flyover and settles directly into the active preset */
+    public playIntroCutscene(shipX: number, shipZ: number, shipYaw: number, duration = 5.5): void {
+        const fwdX = -Math.sin(shipYaw);
+        const fwdZ = -Math.cos(shipYaw);
+        const rightX = Math.cos(shipYaw);
+        const rightZ = -Math.sin(shipYaw);
+
+        const worldPt = (right: number, up: number, fwd: number): THREE.Vector3 =>
+            new THREE.Vector3(
+                shipX + rightX * right + fwdX * fwd,
+                up,
+                shipZ + rightZ * right + fwdZ * fwd
+            );
+
+        // End spline right near the chosen preset so there is no jump cut!                                                                                                    
+        const endSpec = PRESETS[this.preset];
+        const endBack = Math.cos(endSpec.pitch) * endSpec.distance;
+        const endUp = Math.sin(endSpec.pitch) * endSpec.distance;
+
+        this.posCurve = new THREE.CatmullRomCurve3([
+            worldPt(-30, 18, 28),
+            worldPt(-24, 9, -20),
+            worldPt(24, 8, -16),
+            worldPt(18, 16, 18),
+            worldPt(0, endUp, -endBack), // -fwd = behind stern!                                                                                                                 
+        ]);
+
+        this.lookCurve = new THREE.CatmullRomCurve3([
+            worldPt(0, 3, 0),
+            worldPt(0, 4, -3),
+            worldPt(0, 3, -2),
+            worldPt(0, endSpec.lookHeight, endSpec.lookAhead),
+        ]);
+
+        this.cutsceneElapsed = 0;
+        this.cutsceneDuration = duration;
+        this.mode = 'CUTSCENE';
+        this.onCutsceneToggle?.(true);
+    }
+
+    public update(
+        _shipRoot: THREE.Object3D,
+        shipX: number,
+        shipY: number,
+        shipZ: number,
+        shipYaw: number,
+        simTime: number,
+        waveScale: number,
+        frameDt: number
+    ): void {
+        const dt = Math.min(frameDt, 0.1);
+
+        if (this.mode === 'CUTSCENE' && this.posCurve && this.lookCurve) {
+            this.cutsceneElapsed += dt;
+            const rawT = Math.min(1, this.cutsceneElapsed / this.cutsceneDuration);
+            const easedT = easeInOutCubic(rawT);
+
+            this.posCurve.getPoint(easedT, this.desiredPos);
+            this.lookCurve.getPoint(easedT, this.desiredTarget);
+
+            const minWaterY = getWaveHeightAt(this.desiredPos.x, this.desiredPos.z, simTime, undefined, waveScale) + 1.5;
+            this.desiredPos.y = Math.max(this.desiredPos.y, minWaterY);
+
+            this.smoothedPos.copy(this.desiredPos);
+            this.smoothedTarget.copy(this.desiredTarget);
+
+            if (rawT >= 1) {
+                this.mode = this.preset;
+                this.orbitYawOffset = 0;
+                this.orbitPitchOffset = 0;
+                this.onCutsceneToggle?.(false);
+            }
+        } else {
+            const spec = PRESETS[this.preset];
+            const blend = 1 - Math.exp(-6.5 * dt);
+
+            this.currentDistance = lerp(this.currentDistance, spec.distance, blend);
+            this.currentPitch = lerp(this.currentPitch, spec.pitch, blend);
+            this.currentLookAhead = lerp(this.currentLookAhead, spec.lookAhead, blend);
+            this.currentLookHeight = lerp(this.currentLookHeight, spec.lookHeight, blend);
+
+            const pitch = THREE.MathUtils.clamp(this.currentPitch + this.orbitPitchOffset, 0.12, 1.32);
+            const totalYaw = shipYaw + this.orbitYawOffset;
+            const horizDist = Math.cos(pitch) * this.currentDistance;
+
+            this.desiredPos.set(
+                shipX + Math.sin(totalYaw) * horizDist,
+                shipY + Math.sin(pitch) * this.currentDistance,
+                shipZ + Math.cos(totalYaw) * horizDist
+            );
+
+            const minWaterY = getWaveHeightAt(this.desiredPos.x, this.desiredPos.z, simTime, undefined, waveScale) + 1.5;
+            if (this.desiredPos.y < minWaterY) {
+                this.desiredPos.y = minWaterY;
+            }
+
+            this.desiredTarget.set(
+                shipX - Math.sin(shipYaw) * this.currentLookAhead,
+                shipY + this.currentLookHeight,
+                shipZ - Math.cos(shipYaw) * this.currentLookAhead
+            );
+
+            const posDamp = 1 - Math.exp(-7.5 * dt);
+            const targetDamp = 1 - Math.exp(-10.0 * dt);
+            this.smoothedPos.lerp(this.desiredPos, posDamp);
+            this.smoothedTarget.lerp(this.desiredTarget, targetDamp);
+        }
+
+        this.camera.position.copy(this.smoothedPos);
+        this.camera.lookAt(this.smoothedTarget);
+    }
+
+    private readonly handleMouseDown = (e: MouseEvent): void => {
+        if (e.button === 2 && this.mode !== 'CUTSCENE') {
+            this.isRightDragging = true;
+            this.lastMouseX = e.clientX;
+            this.lastMouseY = e.clientY;
+        }
+    };
+
+    private readonly handleMouseMove = (e: MouseEvent): void => {
+        if (!this.isRightDragging) return;
+        const dx = e.clientX - this.lastMouseX;
+        const dy = e.clientY - this.lastMouseY;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+
+        this.orbitYawOffset -= dx * 0.006;
+        this.orbitPitchOffset = THREE.MathUtils.clamp(this.orbitPitchOffset + dy * 0.005, -0.35, 0.55);
+    };
+
+    private readonly handleMouseUp = (e: MouseEvent): void => {
+        if (e.button === 2) this.isRightDragging = false;
+    };
+
+    private readonly handleContextMenu = (e: MouseEvent): void => {
+        e.preventDefault();
+    };
+
+    public dispose(): void {
+        this.domElement.removeEventListener('mousedown', this.handleMouseDown);
+        window.removeEventListener('mousemove', this.handleMouseMove);
+        window.removeEventListener('mouseup', this.handleMouseUp);
+        this.domElement.removeEventListener('contextmenu', this.handleContextMenu);
+    }
+}

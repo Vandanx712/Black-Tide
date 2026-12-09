@@ -16,3 +16,28 @@ body,
 canvas {
   display: block;
 }
+
+body::before,body::after {
+  content: "";
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 0;
+  background: #04080f;
+  z-index: 20;
+  pointer-events: none;
+  transition: height 0.55s ease;
+}
+
+body::before {
+  top: 0;
+}
+
+body::after {
+  bottom: 0;
+}
+
+body.cutscene-active::before,
+body.cutscene-active::after {
+  height: 10vh;
+}

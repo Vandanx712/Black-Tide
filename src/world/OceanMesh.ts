@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WORLD_HALF, WORLD_SIZE, type ArchipelagoWorld } from '../sim/world/ArchipelagoGen';
 
 const VERTEX_SHADER = /* glsl */ `
       varying vec3 vWorldPos;
@@ -19,6 +20,9 @@ const FRAGMENT_SHADER = /* glsl */ `
       uniform vec3 uSkyColor;
       uniform vec3 uHorizonColor;
       uniform vec3 uFoamColor;
+      uniform sampler2D uDepthMap;
+      uniform float uWorldHalf;
+      uniform vec3 uReefColor;
   
       varying vec3 vWorldPos;
   
@@ -87,7 +91,15 @@ const FRAGMENT_SHADER = /* glsl */ `
                                                                                                                                                                                
         // 1. Rich Caribbean navy -> turquoise gradient                                                                                                                        
         float crest = smoothstep(-0.45, 0.48, h);                                                                                                                              
-        vec3 waterColor = mix(uDeepColor, uShallowColor, crest);                                                                                                               
+        vec3 waterColor = mix(uDeepColor, uShallowColor, crest);             
+        
+        vec2 mapUv = (vWorldPos.xz + uWorldHalf) / (uWorldHalf * 2.0);
+        float seabedNorm = texture2D(uDepthMap, clamp(mapUv, 0.0, 1.0)).r;
+        float waterDepth = -mix(-14.0, 14.0, seabedNorm);
+  
+        // Glowing Caribbean turquoise over shallow reefs (0m .. 8.5m)                                                                                                                          
+        float shallowFactor = 1.0 - smoothstep(0.5, 8.5, waterDepth);
+        waterColor = mix(waterColor, uReefColor, shallowFactor * 0.85);
                                                                                                                                                                                
         // 2. Soft stylized diffuse wrap                                                                                                                                       
         float diffuse = max(dot(N, L), 0.0) * 0.35 + 0.65;                                                                                                                     
@@ -110,7 +122,10 @@ const FRAGMENT_SHADER = /* glsl */ `
                                                                                                                                                                                
         // 5. Stylized sunlit crest shimmer                                                                                                                                    
         float shimmer = smoothstep(0.30, 0.56, h);                                                                                                                             
-        waterColor = mix(waterColor, uFoamColor, shimmer * 0.24);                                                                                                              
+        waterColor = mix(waterColor, uFoamColor, shimmer * 0.24);       
+        
+        float shoreFoam = 1.0 - smoothstep(0.0, 1.8, max(0.0, waterDepth + h * 0.6));
+        waterColor = mix(waterColor, uFoamColor, shoreFoam * 0.72);
                                                                                                                                                                                
         // 6. Smooth distance fade into scene horizon background                                                                                                               
         float dist = length(cameraPosition.xz - vWorldPos.xz);                                                                                                                 
@@ -125,11 +140,14 @@ const FRAGMENT_SHADER = /* glsl */ `
 
 export class OceanMesh {
   public readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  private readonly depthTex: THREE.DataTexture;
 
-  constructor(size = 2600) {
+  constructor(size = 2600, world: ArchipelagoWorld) {
     // Only 2 triangles! All ripple detail runs cleanly in the fragment shader.                                                                                            
     const geometry = new THREE.PlaneGeometry(size, size, 1, 1);
     geometry.rotateX(-Math.PI / 2);
+
+    this.depthTex = bakeDepthTexture(world, 512);
 
     const material = new THREE.ShaderMaterial({
       vertexShader: VERTEX_SHADER,
@@ -137,12 +155,15 @@ export class OceanMesh {
       uniforms: {
         uTime: { value: 0 },
         uWaveScale: { value: 0.35 },
-        uSunDir: { value: new THREE.Vector3(35, 50, 25).normalize() },
-        uDeepColor: { value: new THREE.Color(0x062942) },
-        uShallowColor: { value: new THREE.Color(0x116986) },
-        uSkyColor: { value: new THREE.Color(0x6bb6d6) },
-        uHorizonColor: { value: new THREE.Color(0x0b2239) },
+        uSunDir: { value: new THREE.Vector3(60, 28, -45).normalize() },
+        uDeepColor: { value: new THREE.Color(0x073b5c) },
+        uShallowColor: { value: new THREE.Color(0x168aad) },
+        uSkyColor: { value: new THREE.Color(0x8fd6f2) },
+        uHorizonColor: { value: new THREE.Color(0x5eb8e0) },
         uFoamColor: { value: new THREE.Color(0xeaf8ff) },
+        uDepthMap: { value: this.depthTex },
+        uWorldHalf: { value: WORLD_HALF },
+        uReefColor: { value: new THREE.Color(0x28d6c8) },
       },
     });
 
@@ -157,7 +178,31 @@ export class OceanMesh {
   }
 
   public dispose(): void {
+    this.depthTex.dispose()
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }
 }
+
+export function bakeDepthTexture(world: ArchipelagoWorld, res = 512): THREE.DataTexture {
+  const data = new Uint8Array(res * res * 4);
+  for (let row = 0; row < res; row++) {
+    const z = -WORLD_HALF + (row / (res - 1)) * WORLD_SIZE;
+    for (let col = 0; col < res; col++) {
+      const x = -WORLD_HALF + (col / (res - 1)) * WORLD_SIZE;
+      const y = world.getSeabedHeightAt(x, z); // -14 .. +40                                                                                                                            
+      const norm = THREE.MathUtils.clamp((y + 14) / 28, 0, 1);
+      const byte = Math.round(norm * 255);
+      const idx = (row * res + col) * 4;
+      data[idx] = byte;
+      data[idx + 1] = byte;
+      data[idx + 2] = byte;
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, res, res, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}              

@@ -2,7 +2,7 @@ import * as THREE from "three"
 
 export interface EngineCallbacks {
     onFixedUpdate: (dt: number) => void;
-    onRender?: (alpha: number) => void;
+    onRender?: (alpha: number, frameDt:number) => void;
     onBeforeFrame?: () => void;
     onAfterFrame?: () => void;
 }
@@ -30,7 +30,7 @@ export class Engine{
         this.callbacks = callbacks
 
         this.scene = new THREE.Scene()
-        this.scene.background = new THREE.Color(0x0b2239)
+        this.scene.background = new THREE.Color(0x5eb8e0)
 
         const width = container.clientWidth || window.innerWidth
         const height = container.clientHeight || window.innerHeight
@@ -81,7 +81,7 @@ export class Engine{
         }
 
         const alpha = this.accumulator / Engine.FIXED_DT
-        this.callbacks.onRender?.(alpha)
+        this.callbacks.onRender?.(alpha,clampedDelta)
 
         this.renderer.render(this.scene,this.camera)
         this.callbacks.onAfterFrame?.()

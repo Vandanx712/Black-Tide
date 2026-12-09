@@ -283,12 +283,12 @@ Black-Tide/
   - *Tips:* Write unit tests (`vitest`) for `WindSystem` and `ShipPhysics` in `src/sim/`! Use `F3` `ArrowHelper` gizmos for Velocity (green), Heading (white), Wind (yellow), and Lateral Keel Force (red) while tuning curves live in `lil-gui`.
   - *Build:* Pure TS `src/sim/ShipPhysics.ts` + `WindSystem.ts` + stern wake foam particles + live `lil-gui` tuning sliders.
 
-- [ ] **Lesson 4 — Dynamic Camera Modes & Spline Cutscene Director**
+- [x] **Lesson 4 — Dynamic Camera Modes & Spline Cutscene Director**
   - *Learn:* Smooth spring-damped camera follow (`Behind-Stern` ↔ `3/4 Tactical` scroll zoom), `Right-Drag` orbit, `C` On-Deck helm camera, `THREE.CatmullRomCurve3` spline paths, easing functions, `Engine.timeScale`, and letterbox HUD events.
   - *Tips:* Always damp camera *position* and *lookAt target* separately using frame-rate-independent exponential smoothing (`1 - Math.exp(-speed * dt)`), and clamp camera `Y` above `WaveSystem.getWaveHeight(camX, camZ) + 1.5m` so the camera never clips underwater!
   - *Build:* `CameraDirector.ts` with seamless zoom/deck toggle and a playable Harbor Intro flyover cutscene (`P` to replay).
 
-- [ ] **Lesson 5 — Seeded Archipelago, Water Depth, Shallow Reefs & Ports**
+- [x] **Lesson 5 — Seeded Archipelago, Water Depth, Shallow Reefs & Ports**
   - *Learn:* `simplex-noise` multi-octave island terrain generation, continuous `getDepthAt(x, z)` function (shared between terrain mesh, ocean shallow-turquoise shader coloring, and ship draft grounding!), `THREE.InstancedMesh` for hundreds of palms/rocks in 1 draw call, Port docking zones.
   - *Tips:* Keep island beaches sloped gently into `y < 0` underwater so the ocean shader can compute `waterDepth = waveHeight - seabedHeight` for realistic turquoise shallows and shoreline foam rings!
   - *Build:* `ArchipelagoGen.ts` + `ArchipelagoView.ts` + Sea Forts + Sloop-safe / Galleon-danger reef grounding physics.
@@ -445,6 +445,53 @@ Keep **zero `three` or `window` imports** inside `src/sim/`:
 2. **Right-Drag Orbit:** Holding Right Mouse Button & dragging orbits freely around the moving ship while sailing (`W/A/S/D`), without hijacking ship steering.
 3. **On-Deck Helm (`C`):** Pressing `C` toggles smoothly between `FOLLOW_SAIL` and `DECK_HELM` on the quarterdeck.
 4. **Harbor Flyover Cutscene (`P`):** Pressing `P` plays a smooth `CatmullRomCurve3` flyover around the ship (with subtle `timeScale` + CSS letterbox bars) and returns cleanly to gameplay control!
+
+---
+
+## 7E. LESSON 5 — Seeded Archipelago, Water Depth, Shallow Reefs & Ports
+
+> **Goal:** Build a deterministic **`4000m × 4000m` Caribbean Archipelago** (`src/sim/world/ArchipelagoGen.ts`) with a single `getSeabedHeightAt(x, z)` function shared between 3D island terrain (`ArchipelagoView.ts`), `InstancedMesh` palm trees/rocks, **turquoise shallow-water Ocean tinting**, **Port docking zones**, and **ship-draft reef grounding** (`Sloop` slips over reefs that trap a `Galleon`!).
+
+### 7E.1 Single Source of Truth: `getSeabedHeightAt(x, z)`
+- `y > 0m`: Island beaches, cliffs & peaks.
+- `-5m < y <= 0m`: Turquoise shoals & reefs (`waterDepth = -y`).
+- `y <= -8m`: Deep open sea.
+- **Keep `(0, 0)` safe open water** and place a **Starter Port** just nearby so the player can sail straight into a port ring!
+
+### 7E.2 Performance Discipline (`InstancedMesh` + Baked Depth Map)
+- **Islands:** Generate geometry only around island footprints (or chunked terrain), with vertex colors (`sand → grass → rock`) so no heavy terrain textures are needed.
+- **Props (`InstancedMesh`):** Render 400+ palm trees and coastal rocks in **2 draw calls total**.
+- **Ocean Depth Tint:** Bake `getSeabedHeightAt` once at startup into a lightweight `256×256` `DataTexture` passed to `OceanMesh`, giving gorgeous Caribbean turquoise reefs & shoreline foam at zero per-frame CPU cost!
+
+### 7E.3 Lesson 5 Verification Checkpoints (Before Lesson 6!)
+1. **Pure Sim Determinism:** Same `seed` in `ArchipelagoGen.ts` always produces identical island coordinates, ports, and `getDepthAt(x, z)`.
+2. **Turquoise Reefs & Shorelines:** Islands slope gently into glowing turquoise shallows with crisp shoreline foam where land meets water.
+3. **Draft Grounding Physics:** Sailing a **Galleon (`6.2m` draft)** into shallow sandbars slows/scrapes the ship, while a **Sloop (`2.0m` draft)** glides right across!
+4. **1-Draw-Call Foliage:** `renderer.info.render.calls` stays low (~10–20 draw calls) even with hundreds of palms and rocks.
+
+---
+
+## 7F. LESSON 6 — 24-Minute Day/Night Cycle, Sky Shader & Storm Squalls
+
+> **Goal:** Build `src/world/SkyWeatherSystem.ts` to drive a dynamic **24-minute Day/Night cycle** (`THREE.Sky` atmospheric scattering + moving Sun/Moon light), **player-centered texel-snapped shadows**, automatic dusk **Ship Lanterns**, `THREE.FogExp2` haze, and **Weather States** (`Calm` → `TradeWind` → `FogBank` → `StormSquall` with rain streaks & lightning flashes)!
+
+### 7F.1 Key Atmosphere & Performance Rules
+1. **Normalized `timeOfDay` (`0.0 → 1.0` over `1440s` = 24 real minutes):**
+   - `0.00` = Midnight, `0.25` = Dawn, `0.50` = Noon, `0.75` = Sunset.
+   - Expose `timeOfDay` + `daySpeedMultiplier` in `lil-gui` so you can scrub Dawn → Noon → Sunset → Midnight live!
+2. **Player-Centered, Texel-Snapped Shadow Frustum:**
+   - A `1024×1024` shadow map stretched across `4000m` looks blocky/invisible. Keep a crisp `±90m` shadow box following `(shipX, shipZ)` **snapped to shadow-texel increments** (`180 / 1024`) so tree/mast shadows never shimmer as the ship sails!
+3. **Syncing Ocean & Sky Colors:**
+   - Feed live `sunDir`, `skyColor`, `horizonColor`, and `deepWaterColor` from `SkyWeatherSystem` straight into `OceanMesh` uniforms + `scene.fog` every frame so ocean horizon seamlessly matches Dawn peach, Noon azure, Sunset crimson, and Stormy slate!
+4. **Storm Squall (`Rain` + `Lightning` + `Wind Surge`):**
+   - Render rain streaks in **1 draw call** via `THREE.LineSegments` (or `Points`) centered around the camera.
+   - Trigger brief random lightning bursts (`intensity` spike on an ambient/flash light) that light up the dark sea!
+
+### 7F.2 Lesson 6 Verification Checkpoints (Before Lesson 7!)
+1. **Day/Night Scrubbing:** Dragging `timeOfDay` (`0 → 1`) transitions smoothly through Dawn, Noon, Golden Sunset, and Indigo Moonlight.
+2. **Moving Shadows:** Sailing past islands still casts crisp shadows from trees, rocks, and ship masts (`sunLight` + `sunLight.target` follow the ship).
+3. **Dusk Lanterns:** Ship `bowLantern` (`PointLight` + emissive intensity) automatically fades ON at dusk/night and OFF at noon.
+4. **Storm Squall:** Switching weather to `StormSquall` thickens `FogExp2`, boosts wind & wave scale, drops rain streaks around the camera, and flashes lightning!
 
 ---
 

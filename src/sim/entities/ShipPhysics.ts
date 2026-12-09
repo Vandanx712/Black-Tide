@@ -1,3 +1,4 @@
+import type { ArchipelagoWorld } from "../world/ArchipelagoGen";
 import { SHIP_SPECS, type ShipClassId, type ShipSpec } from "../constants/ShipSpecs";
 import { getPointOfSailFactor, type WindState } from "../math/WindSystem";
 
@@ -30,6 +31,9 @@ export interface ShipSimState {
     turnHeel: number;          // visual roll lean during turns                                                                                                              
     keelForceX: number;        // lateral keel resistance vector for F3 red arrow                                                                                            
     keelForceZ: number;
+
+    waterDepth: number;
+    groundingFactor: number
 }
 
 const ANCHOR_RAISE_DURATION = 2.5;
@@ -54,6 +58,8 @@ export function createShipSimState(shipClass: ShipClassId = 'sloop'): ShipSimSta
         turnHeel: 0,
         keelForceX: 0,
         keelForceZ: 0,
+        waterDepth: 14,
+        groundingFactor: 0
     };
 }
 
@@ -82,7 +88,8 @@ export function stepShipPhysics(
     input: ShipInput,
     wind: WindState,
     dt: number,
-    extraMassKg = 0
+    extraMassKg = 0,
+    world?: ArchipelagoWorld
 ): void {
     const spec: ShipSpec = SHIP_SPECS[state.shipClass];
     const totalMass = spec.baseMassKg + extraMassKg;
@@ -151,6 +158,48 @@ export function stepShipPhysics(
     // Integrate world position                                                                                                                                              
     state.x += state.vx * dt;
     state.z += state.vz * dt;
+
+    if (world) {
+        const bowX = state.x + fwdX * spec.halfLength;
+        const bowZ = state.z + fwdZ * spec.halfLength;
+        const centerDepth = world.getWaterDepthAt(state.x, state.z);
+        const bowDepth = world.getWaterDepthAt(bowX, bowZ);
+        const minDepth = Math.min(centerDepth, bowDepth);
+        state.waterDepth = minDepth;
+
+        if (minDepth < spec.draftMeters) {
+            const scrape = Math.min(1, (spec.draftMeters - minDepth) / spec.draftMeters);
+            state.groundingFactor = scrape;
+            // Shallow keel friction slows the ship down
+            const drag = Math.exp(-scrape * 4.5 * dt);
+            state.vx *= drag;
+            state.vz *= drag;
+        } else {
+            state.groundingFactor = 0;
+        }
+
+        // Hard land/beach bounce: push ship back down-slope if bow hits shore (depth < 0.6m)
+        if (bowDepth < 0.6 || centerDepth < 0.6) {
+            const probeX = bowDepth < centerDepth ? bowX : state.x;
+            const probeZ = bowDepth < centerDepth ? bowZ : state.z;
+            const eps = 2.0;
+            const gradX = world.getSeabedHeightAt(probeX + eps, probeZ) - world.getSeabedHeightAt(probeX - eps, probeZ);
+            const gradZ = world.getSeabedHeightAt(probeX, probeZ + eps) - world.getSeabedHeightAt(probeX, probeZ - eps);
+            const len = Math.hypot(gradX, gradZ) || 1;
+            // Push opposite uphill gradient (out toward deeper water)
+            const nx = -gradX / len;
+            const nz = -gradZ / len;
+            const push = Math.max(0.5, (0.6 - Math.min(bowDepth, centerDepth)) * 2.5);
+            state.x += nx * push * dt * 10;
+            state.z += nz * push * dt * 10;
+            // Cancel velocity heading into shore
+            const vn = state.vx * nx + state.vz * nz;
+            if (vn < 0) {
+                state.vx -= nx * vn * 1.3;
+                state.vz -= nz * vn * 1.3;
+            }
+        }
+    }
 
     // Subtle banking heel during high-speed turns                                                                                                                           
     const speedRatio = Math.min(1, Math.abs(vFwd) / 10);
