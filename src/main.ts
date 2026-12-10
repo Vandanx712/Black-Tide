@@ -4,7 +4,6 @@ import { Engine } from './engine/Engine'
 import { DebugOverlay } from './engine/DebugOverLay'
 import { ShipView } from './world/ShipView'
 import { OceanMesh } from './world/OceanMesh'
-import { compute4PointBuoyancy, createBuoyancyPose } from './sim/math/WaveSystem'
 import { InputManager } from './engine/InputManager'
 import { createWindState } from './sim/math/WindSystem'
 import { SHIP_SPECS } from './sim/constants/ShipSpecs'
@@ -12,14 +11,17 @@ import { createShipSimState, stepSailLevel, stepShipPhysics, toggleAnchor, type 
 import { CameraDirector } from './engine/CameraDirector'
 import { ArchipelagoView } from './world/ArchipelagoView'
 import { createArchipelago } from './sim/world/ArchipelagoGen'
+import { SkyWeatherSystem } from './world/SkyWeatherSystem'
+import { createEnvironmentState, stepEnvironmentSimulation } from './sim/world/EnvironmentState'
+import { OceanSimulation } from './world/environment/ocean/OceanSimulation'
+import { createShipBuoyancyState, stepShipBuoyancy } from './sim/physics/ShipBuoyancy'
 
 const app = document.getElementById("app")
 if (!app) throw new Error("Missing #app container")
 
-let simTime = 0
 let debugOverlay: DebugOverlay
 const ship = new ShipView()
-const buoyancyPose = createBuoyancyPose()
+const shipBuoyancy = createShipBuoyancyState()
 ship.root.rotation.order = 'YXZ';
 
 const input = new InputManager()
@@ -34,11 +36,13 @@ const buoyancyGroup = new THREE.Group();
 buoyancyGroup.add(bowSphere, sternSphere, portSphere, starboardSphere);
 
 const wind = createWindState(Math.PI * 0.25, 1.0);
+const envSim = createEnvironmentState('TradeWind', 0.38);
+const oceanSim = new OceanSimulation();
 const shipSim = createShipSimState('sloop');
 const world = createArchipelago(1715)
 const shipInput: ShipInput = { steer: 0 };
 
-// 2. Register discrete one-shot actions (W / S sails, Space anchor)                                                                                                       
+// 2. Register discrete one-shot actions (W / S sails, Space anchor)
 input.onPress('KeyW', () => stepSailLevel(shipSim, 1));
 input.onPress('KeyS', () => stepSailLevel(shipSim, -1));
 input.onPress('Space', () => toggleAnchor(shipSim));
@@ -53,42 +57,43 @@ const velocityArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THR
 const windArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(), 8, 0xffdd33, 1.4, 0.8);
 const keelArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 1, 0xff3344, 1.2, 0.7);
 
-
-
 const engine = new Engine(app, {
   onBeforeFrame: () => debugOverlay.stats.begin(),
   onFixedUpdate: (dt) => {
-    simTime += dt;
+    // 1. Authoritative environment & wind step (shared between physics, buoyancy & ocean)
+    stepEnvironmentSimulation(envSim, wind, dt);
+    const activeWaveScale = debugOverlay.state.overrideWaveScale
+      ? debugOverlay.state.waveScale
+      : envSim.waveScale;
+    oceanSim.syncParameters(wind.angleRad, wind.strength, activeWaveScale, envSim.stormIntensity);
 
-    // 1. Read continuous steering input (+1 Left / -1 Right)                                                                                                              
+    // 2. Read continuous steering input (+1 Left / -1 Right)
     const steerLeft = input.isDown('KeyA') || input.isDown('ArrowLeft') ? 1 : 0;
     const steerRight = input.isDown('KeyD') || input.isDown('ArrowRight') ? 1 : 0;
     shipInput.steer = steerLeft - steerRight;
 
-    stepShipPhysics(shipSim, shipInput, wind, dt);
+    stepShipPhysics(shipSim, shipInput, wind, dt, 0, world);
 
-
-    ocean.mesh.position.set(shipSim.x, 0, shipSim.z);
-
-    // 3. Apply horizontal physics + 4-point wave buoyancy                                                                                                                 
+    // 3. Synchronized 4-point wave buoyancy with ship inertia & crosswind heel
     const spec = SHIP_SPECS[shipSim.shipClass];
-    compute4PointBuoyancy(
-      shipSim.x,
-      shipSim.z,
-      shipSim.yaw,
-      spec.halfLength,
-      spec.halfWidth,
-      0.1,
-      simTime,
-      debugOverlay.state.waveScale,
-      buoyancyPose
+    stepShipBuoyancy(
+      shipBuoyancy,
+      shipSim,
+      spec,
+      wind,
+      envSim.simTime,
+      oceanSim.waveScale,
+      dt,
+      oceanSim.waves
     );
 
-    ship.root.position.set(shipSim.x, buoyancyPose.y, shipSim.z);
+    ocean.follow(shipSim.x, shipSim.z);
+
+    ship.root.position.set(shipSim.x, shipBuoyancy.y, shipSim.z);
     ship.root.rotation.set(
-      buoyancyPose.pitch,
+      shipBuoyancy.pitch,
       shipSim.yaw,
-      buoyancyPose.roll + shipSim.turnHeel
+      shipBuoyancy.roll + shipSim.turnHeel
     );
 
     // 4. Visual feedback on ship rig (rudder swing + sail furled/battle/full)
@@ -96,16 +101,16 @@ const engine = new Engine(app, {
     const targetSailScaleY = shipSim.sailLevel === 0 ? 0.15 : shipSim.sailLevel === 0.5 ? 0.65 : 1.0;
     ship.sailRig.scale.y += (targetSailScaleY - ship.sailRig.scale.y) * (1 - Math.exp(-8 * dt));
 
-
+    const pose = shipBuoyancy.pose;
     buoyancyGroup.visible = debugOverlay.state.showBuoyancySpheres;
-    bowSphere.position.set(buoyancyPose.bowX, buoyancyPose.bowY, buoyancyPose.bowZ);
-    sternSphere.position.set(buoyancyPose.sternX, buoyancyPose.sternY, buoyancyPose.sternZ);
-    portSphere.position.set(buoyancyPose.portX, buoyancyPose.portY, buoyancyPose.portZ);
-    starboardSphere.position.set(buoyancyPose.starboardX, buoyancyPose.starboardY, buoyancyPose.starboardZ);
+    bowSphere.position.set(pose.bowX, pose.bowY, pose.bowZ);
+    sternSphere.position.set(pose.sternX, pose.sternY, pose.sternZ);
+    portSphere.position.set(pose.portX, pose.portY, pose.portZ);
+    starboardSphere.position.set(pose.starboardX, pose.starboardY, pose.starboardZ);
 
     vectorsGroup.visible = debugOverlay.state.showBuoyancySpheres;
     if (vectorsGroup.visible) {
-      const originY = buoyancyPose.y + 2.5;
+      const originY = shipBuoyancy.y + 2.5;
       vectorsGroup.position.set(shipSim.x, originY, shipSim.z);
 
       // 1. White = Bow Heading (-Z rotated by yaw)
@@ -127,7 +132,7 @@ const engine = new Engine(app, {
       windArrow.setDirection(tmpArrowDir);
       windArrow.setLength(7 * wind.strength, 1.4, 0.8);
 
-      // 4. Red = Lateral Keel Resistance (notice it spikes sideways during turns!)                                                                                        
+      // 4. Red = Lateral Keel Resistance
       const keelMag = Math.hypot(shipSim.keelForceX, shipSim.keelForceZ);
       keelArrow.visible = keelMag > 0.1;
       if (keelArrow.visible) {
@@ -138,17 +143,22 @@ const engine = new Engine(app, {
     }
   },
   onRender: (_alpha, frameDt) => {
+    skyWeather.update(frameDt, shipSim.x, shipSim.z, engine.camera.position, engine.camera);
+    ship.setNightLantern(Math.max(skyWeather.nightFactor, skyWeather.weather === 'StormSquall' ? 0.8 : 0));
+    ocean.syncAtmosphere(skyWeather, wind, oceanSim.waves);
+    ocean.update(envSim.simTime, oceanSim.waveScale, debugOverlay.state.oceanWireframe);
+
     cameraDirector.update(
       ship.root,
       shipSim.x,
-      buoyancyPose.y,
+      shipBuoyancy.y,
       shipSim.z,
       shipSim.yaw,
-      simTime,
-      debugOverlay.state.waveScale,
-      frameDt
+      envSim.simTime,
+      oceanSim.waveScale,
+      frameDt,
+      oceanSim.waves
     );
-    ocean.update(simTime, debugOverlay.state.waveScale, debugOverlay.state.oceanWireframe);
   },
   onAfterFrame: () => debugOverlay.stats.end()
 })
@@ -161,24 +171,19 @@ const cameraDirector = new CameraDirector(engine.camera, engine.renderer.domElem
 vectorsGroup.add(headingArrow, velocityArrow, windArrow, keelArrow);
 engine.scene.add(vectorsGroup);
 
-// Lighting (Sun + Sky/Sea bounce)  
-const hemiLight = new THREE.HemisphereLight(0x87ceeb, 0x0b3954, 0.85)
-engine.scene.add(hemiLight)
-
-const sunLight = new THREE.DirectionalLight(0xffe6b8, 2.5);
-sunLight.position.set(60, 28, -45);
-sunLight.castShadow = true
-sunLight.shadow.mapSize.set(1024, 1024)
-engine.scene.add(sunLight)
-
 const archipelagoView = new ArchipelagoView(world);
 engine.scene.add(archipelagoView.root);
 
-const ocean = new OceanMesh(2600,world)
+const ocean = new OceanMesh(2600, world, 'Medium')
 engine.scene.add(ocean.mesh)
+
+const skyWeather = new SkyWeatherSystem(engine.scene, envSim, wind)
+oceanSim.syncFromEnvironment(envSim, wind)
+ocean.syncAtmosphere(skyWeather, wind, oceanSim.waves)
+ocean.update(envSim.simTime, oceanSim.waveScale)
 
 engine.scene.add(ship.root)
 engine.scene.add(buoyancyGroup)
 
-debugOverlay = new DebugOverlay(engine, ship, shipSim, wind)
+debugOverlay = new DebugOverlay(engine, ship, shipSim, wind, skyWeather, ocean)
 engine.start()

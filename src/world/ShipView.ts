@@ -7,10 +7,17 @@ export class ShipView {
     private readonly hullMaterials: THREE.MeshStandardMaterial[] = []
     public readonly sailRig = new THREE.Group()
     public readonly rudderPivot = new THREE.Group()
+
+    private readonly lanternMat = new THREE.MeshStandardMaterial({
+        color: 0xffcc66,
+        emissive: 0xffaa33,
+        emissiveIntensity: 2,
+    });
     public readonly bowLantern = new THREE.Mesh(
         new THREE.BoxGeometry(0.45, 0.65, 0.45),
-        new THREE.MeshStandardMaterial({ color: 0xffcc66, emissive: 0xffaa33, emissiveIntensity: 2 })
-    )
+        this.lanternMat
+    );
+    public readonly lanternLight = new THREE.PointLight(0xffaa33, 0, 26);
 
     constructor() {
         this.root.name = "ShipRoot"
@@ -52,10 +59,9 @@ export class ShipView {
 
         // 3. Pointed Bow (-Z direction!) + Bowsprit
         const bowCone = new THREE.Mesh(new THREE.ConeGeometry(2.1, 4.2, 4), darkWood)
-        bowCone.rotation.y = Math.PI / 4
-        bowCone.rotation.x = -Math.PI / 2
-        bowCone.position.set(0, 0.5, -7.85)
-        bowCone.castShadow = true
+        this.bowLantern.position.set(0, 2.6, -10.5);
+        this.bowLantern.add(this.lanternLight);
+        this.root.add(this.bowLantern);
         this.root.add(bowCone)
 
         const bowsprit = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 5.2, 8), darkWood)
@@ -87,7 +93,7 @@ export class ShipView {
         secMast.position.set(0, 13.0, 0)
         const secSail = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 4.2, 8, 8), sailCloth)
         secSail.position.set(0, 13.0, -0.3)
- 
+
         this.sailRig.position.set(0, 1.6, -0.5)
         this.root.add(this.sailRig)
         this.sailRig.add(mainMast, mainSail, secMast, secSail)
@@ -112,9 +118,14 @@ export class ShipView {
             const startboardCannon = new THREE.Mesh(cannonGeo, iron)
             startboardCannon.rotation.z = -Math.PI / 2
             startboardCannon.castShadow = true
-            startboardCannon.position.set(2.2,1.9,zPos)
+            startboardCannon.position.set(2.2, 1.9, zPos)
             this.root.add(startboardCannon)
         }
+    }
+
+    public setNightLantern(factor: number): void {
+        this.lanternLight.intensity = factor * 10;
+        this.lanternMat.emissiveIntensity = 0.4 + factor * 2.8;
     }
 
     public dispose(): void {
@@ -130,7 +141,7 @@ export class ShipView {
                 }
             }
         })
-        geometries.forEach((g)=>g.dispose())
-        materials.forEach((m)=>m.dispose())
+        geometries.forEach((g) => g.dispose())
+        materials.forEach((m) => m.dispose())
     }
 }

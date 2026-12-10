@@ -4,12 +4,17 @@ import type { Engine } from "./Engine";
 import type { ShipView } from "../world/ShipView";
 import type { ShipSimState } from "../sim/entities/ShipPhysics";
 import { setWindAngle, type WindState } from "../sim/math/WindSystem";
+import type { SkyWeatherSystem } from "../world/SkyWeatherSystem";
+import type { OceanMesh } from "../world/OceanMesh";
+import type { EnvironmentQualityLevel } from "../world/environment/QualitySettings";
 
 export interface DebugOverlayState {
     showAxes: boolean;
+    overrideWaveScale: boolean;
     waveScale: number;
     oceanWireframe: boolean;
     showBuoyancySpheres: boolean;
+    quality: EnvironmentQualityLevel;
 }
 
 export class DebugOverlay {
@@ -17,16 +22,20 @@ export class DebugOverlay {
     public readonly gui: GUI;
     public readonly state: DebugOverlayState = {
         showAxes: true,
-        waveScale: 0.35,
+        overrideWaveScale: false,
+        waveScale: 0.45,
         oceanWireframe: false,
         showBuoyancySpheres: true,
+        quality: "Medium",
     };
 
     constructor(
         engine: Engine,
         ship: ShipView,
         shipSim: ShipSimState,
-        wind: WindState
+        wind: WindState,
+        skyWeather: SkyWeatherSystem,
+        ocean?: OceanMesh
     ) {
         this.stats = new Stats();
         this.stats.showPanel(0);
@@ -51,7 +60,8 @@ export class DebugOverlay {
             });
 
         const oceanFolder = this.gui.addFolder("Ocean & Buoyancy");
-        oceanFolder.add(this.state, "waveScale", 0, 1.6, 0.05).name("Wave Scale");
+        oceanFolder.add(this.state, "overrideWaveScale").name("Override Wave Scale");
+        oceanFolder.add(this.state, "waveScale", 0, 1.6, 0.05).name("Manual Wave Scale");
         oceanFolder.add(this.state, "oceanWireframe").name("Ocean Wireframe");
         oceanFolder.add(this.state, "showBuoyancySpheres").name("Debug Gizmos (F3)").listen();
 
@@ -61,6 +71,21 @@ export class DebugOverlay {
         navalFolder.add(shipSim, "forwardSpeed").name("Speed (m/s)").listen();
         navalFolder.add(shipSim, "pointOfSailFactor").name("Wind Eff.").listen();
         navalFolder.add(shipSim, "anchorDropped").name("Anchor Dropped").listen();
+
+        navalFolder.add(shipSim, "waterDepth").name("Depth (m)").listen();
+        navalFolder.add(shipSim, "groundingFactor").name("Reef Scrape").listen();
+
+        const skyFolder = this.gui.addFolder("Sky & Weather");
+        skyFolder.add(skyWeather, "timeOfDay", 0, 1, 0.005).name("Time of Day").listen();
+        skyFolder.add(skyWeather, "daySpeedMultiplier", 0, 120, 1).name("Day Speed ×");
+        skyFolder.add(skyWeather, "weather", ["Calm", "TradeWind", "FogBank", "StormSquall"]).name("Weather");
+        skyFolder
+            .add(this.state, "quality", ["Low", "Medium", "High"])
+            .name("Env Quality")
+            .onChange((level: EnvironmentQualityLevel) => {
+                skyWeather.setQuality(level);
+                ocean?.setQuality(level);
+            });
 
         const windProxy = { angleDeg: (wind.angleRad * 180) / Math.PI };
         navalFolder

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getWaveHeightAt } from '../sim/math/WaveSystem';
+import { getWaveHeightAt, type WaveDefinition } from '../sim/math/WaveSystem';
 
 export type CameraPreset = 'TACTICAL' | 'HULL';
 export type CameraMode = CameraPreset | 'CUTSCENE';
@@ -132,7 +132,8 @@ export class CameraDirector {
         shipYaw: number,
         simTime: number,
         waveScale: number,
-        frameDt: number
+        frameDt: number,
+        waves?: readonly WaveDefinition[]
     ): void {
         const dt = Math.min(frameDt, 0.1);
 
@@ -144,7 +145,7 @@ export class CameraDirector {
             this.posCurve.getPoint(easedT, this.desiredPos);
             this.lookCurve.getPoint(easedT, this.desiredTarget);
 
-            const minWaterY = getWaveHeightAt(this.desiredPos.x, this.desiredPos.z, simTime, undefined, waveScale) + 1.5;
+            const minWaterY = getWaveHeightAt(this.desiredPos.x, this.desiredPos.z, simTime, waves, waveScale) + 1.5;
             this.desiredPos.y = Math.max(this.desiredPos.y, minWaterY);
 
             this.smoothedPos.copy(this.desiredPos);
@@ -175,7 +176,7 @@ export class CameraDirector {
                 shipZ + Math.cos(totalYaw) * horizDist
             );
 
-            const minWaterY = getWaveHeightAt(this.desiredPos.x, this.desiredPos.z, simTime, undefined, waveScale) + 1.5;
+            const minWaterY = getWaveHeightAt(this.desiredPos.x, this.desiredPos.z, simTime, waves, waveScale) + 1.5;
             if (this.desiredPos.y < minWaterY) {
                 this.desiredPos.y = minWaterY;
             }
