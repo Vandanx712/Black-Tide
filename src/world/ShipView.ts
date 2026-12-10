@@ -13,6 +13,13 @@ export class ShipView {
         emissive: 0xffaa33,
         emissiveIntensity: 2,
     });
+
+    private readonly sailMat = new THREE.MeshStandardMaterial({
+        color: 0xf3ead8,
+        roughness: 0.9,
+        side: THREE.DoubleSide,
+    });
+
     public readonly bowLantern = new THREE.Mesh(
         new THREE.BoxGeometry(0.45, 0.65, 0.45),
         this.lanternMat
@@ -35,14 +42,9 @@ export class ShipView {
     private buildProceduralSloop(): void {
         const darkWood = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.85 })
         const deckWood = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.8 })
-        const sailCloth = new THREE.MeshStandardMaterial({
-            color: 0xf3ead8,
-            roughness: 0.9,
-            side: THREE.DoubleSide
-        })
         const iron = new THREE.MeshStandardMaterial({ color: 0x2b303a, metalness: 0.6, roughness: 0.45 })
 
-        this.hullMaterials.push(darkWood, deckWood, sailCloth, iron)
+        this.hullMaterials.push(darkWood, deckWood, this.sailMat, iron)
 
         // 1. Main Hull (centered at y = 0.6 so bottom sits below waterline y = 0)  
         const hull = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 11.5), darkWood)
@@ -58,11 +60,12 @@ export class ShipView {
         this.root.add(deck)
 
         // 3. Pointed Bow (-Z direction!) + Bowsprit
-        const bowCone = new THREE.Mesh(new THREE.ConeGeometry(2.1, 4.2, 4), darkWood)
-        this.bowLantern.position.set(0, 2.6, -10.5);
-        this.bowLantern.add(this.lanternLight);
-        this.root.add(this.bowLantern);
-        this.root.add(bowCone)
+        const bowCone = new THREE.Mesh(new THREE.ConeGeometry(2.1, 4.2, 4), darkWood);
+        bowCone.rotation.y = Math.PI / 4;
+        bowCone.rotation.x = -Math.PI / 2;
+        bowCone.position.set(0, 0.5, -7.85);
+        bowCone.castShadow = true;
+        this.root.add(bowCone);
 
         const bowsprit = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 5.2, 8), darkWood)
         bowsprit.rotation.x = -Math.PI / 2.4
@@ -70,8 +73,7 @@ export class ShipView {
         this.root.add(bowsprit)
 
         this.bowLantern.position.set(0, 2.6, -10.5)
-        const lanternLight = new THREE.PointLight(0xffaa33, 7, 20)
-        this.bowLantern.add(lanternLight) // light rides inside lantern mesh!
+        this.bowLantern.add(this.lanternLight)
         this.root.add(this.bowLantern)
 
         // 4. Quarterdeck (Stern +Z) 
@@ -85,13 +87,13 @@ export class ShipView {
         mainMast.position.set(0, 5.75, 0)
         mainMast.castShadow = true;
 
-        const mainSail = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 6.2, 8, 8), sailCloth);
+        const mainSail = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 6.2, 8, 8), this.sailMat);
         mainSail.position.set(0, 6.0, -0.3)
         mainSail.castShadow = true;
 
         const secMast = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 5.5, 8), darkWood)
         secMast.position.set(0, 13.0, 0)
-        const secSail = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 4.2, 8, 8), sailCloth)
+        const secSail = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 4.2, 8, 8), this.sailMat)
         secSail.position.set(0, 13.0, -0.3)
 
         this.sailRig.position.set(0, 1.6, -0.5)
@@ -126,6 +128,21 @@ export class ShipView {
     public setNightLantern(factor: number): void {
         this.lanternLight.intensity = factor * 10;
         this.lanternMat.emissiveIntensity = 0.4 + factor * 2.8;
+    }
+
+    public setDamageVisuals(sailRatio: number, sinkProgress: number): void {
+        // Tattered darkened sails as Sail HP drops                                                                                                                         
+        this.sailMat.color.setRGB(
+            0.45 + 0.5 * sailRatio,
+            0.42 + 0.5 * sailRatio,
+            0.38 + 0.47 * sailRatio
+        );
+
+        if (sinkProgress > 0) {
+            this.root.position.y -= sinkProgress * 9.0;
+            this.root.rotation.z += sinkProgress * 0.45;
+            this.root.rotation.x += sinkProgress * 0.35;
+        }
     }
 
     public dispose(): void {

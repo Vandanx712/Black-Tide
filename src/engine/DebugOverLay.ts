@@ -7,6 +7,7 @@ import { setWindAngle, type WindState } from "../sim/math/WindSystem";
 import type { SkyWeatherSystem } from "../world/SkyWeatherSystem";
 import type { OceanMesh } from "../world/OceanMesh";
 import type { EnvironmentQualityLevel } from "../world/environment/QualitySettings";
+import type { ProjectilePool, ShipCombatState } from "../sim/combat/CombatSystem";
 
 export interface DebugOverlayState {
     showAxes: boolean;
@@ -35,7 +36,8 @@ export class DebugOverlay {
         shipSim: ShipSimState,
         wind: WindState,
         skyWeather: SkyWeatherSystem,
-        ocean?: OceanMesh
+        ocean?: OceanMesh,
+        combatDebug?: { player: ShipCombatState; target: ShipCombatState; pool: ProjectilePool }
     ) {
         this.stats = new Stats();
         this.stats.showPanel(0);
@@ -93,6 +95,20 @@ export class DebugOverlay {
             .name("Wind Angle (°)")
             .onChange((deg: number) => setWindAngle(wind, (deg * Math.PI) / 180));
         navalFolder.add(wind, "strength", 0.2, 2.0, 0.05).name("Wind Strength");
+
+        if (combatDebug) {
+            const combatFolder = this.gui.addFolder("Combat & Pool");
+            combatFolder.add(combatDebug.player, "selectedAmmo").name("Ammo (1/2/3)").listen();
+            combatFolder.add(combatDebug.player, "hullHp").name("Player Hull HP").listen();
+            combatFolder.add(combatDebug.player, "sailHp").name("Player Sail HP").listen();
+            combatFolder.add(combatDebug.player, "floodWaterKg").name("Player Flood (kg)").listen();
+            combatFolder.add(combatDebug.target, "hullHp").name("Target Hull HP").listen();
+            combatFolder.add(combatDebug.target, "sailHp").name("Target Sail HP").listen();
+            combatFolder.add(combatDebug.target, "leakRateKgPerSec").name("Target Leak").listen();
+            combatFolder.add(combatDebug.pool, "activeCount").name("Active Shells").listen();
+            combatFolder.add(combatDebug.pool, "peakActiveCount").name("Peak Shells").listen();
+            combatFolder.add(combatDebug.pool, "evictedCount").name("Pool Evictions").listen();
+        }
 
         window.addEventListener("keydown", this.handleKeyDown);
     }

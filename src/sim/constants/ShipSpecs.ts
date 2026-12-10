@@ -11,12 +11,16 @@ export interface ShipSpec {
     angularDrag: number;        // water resistance against yaw spin                                                                                                         
     rudderTorque: number;       // steering responsiveness                                                                                                                   
     anchorDragMultiplier: number;
-    anchorRaiseTimeSeconds:number;
+    anchorRaiseTimeSeconds: number;
     headwindEfficiency: number; // Sloop handles headwinds best!                                                                                                             
     tailwindEfficiency: number; // Galleon dominates tailwinds!                                                                                                              
     halfLength: number;
     halfWidth: number;
-    draftMeters:number
+    draftMeters: number;
+    maxHullHp:number;
+    maxSailHp:number;
+    cannonsPerSide:number;
+    reloadTimeSec:number
 }
 
 export const SHIP_SPECS: Record<ShipClassId, ShipSpec> = {
@@ -35,7 +39,11 @@ export const SHIP_SPECS: Record<ShipClassId, ShipSpec> = {
         tailwindEfficiency: 1.15,
         halfLength: 5.5,
         halfWidth: 2.0,
-        draftMeters: 2.0
+        draftMeters: 2.0,
+        maxHullHp:350,
+        maxSailHp:160,
+        cannonsPerSide:2,
+        reloadTimeSec:2.2
     },
     brigantine: {
         id: 'brigantine',
@@ -52,7 +60,11 @@ export const SHIP_SPECS: Record<ShipClassId, ShipSpec> = {
         tailwindEfficiency: 1.22,
         halfLength: 7.5,
         halfWidth: 2.6,
-        draftMeters: 3.8
+        draftMeters: 3.8,
+        maxHullHp:650,
+        maxSailHp:280,
+        cannonsPerSide:4,
+        reloadTimeSec:3.0
     },
     galleon: {
         id: 'galleon',
@@ -69,6 +81,10 @@ export const SHIP_SPECS: Record<ShipClassId, ShipSpec> = {
         tailwindEfficiency: 1.32,
         halfLength: 10.5,
         halfWidth: 3.4,
-        draftMeters: 6.2
+        draftMeters: 6.2,
+        maxHullHp:1150,
+        maxSailHp:450,
+        cannonsPerSide:6,
+        reloadTimeSec:4.0 
     },
 };

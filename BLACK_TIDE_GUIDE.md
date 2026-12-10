@@ -293,12 +293,12 @@ Black-Tide/
   - *Tips:* Keep island beaches sloped gently into `y < 0` underwater so the ocean shader can compute `waterDepth = waveHeight - seabedHeight` for realistic turquoise shallows and shoreline foam rings!
   - *Build:* `ArchipelagoGen.ts` + `ArchipelagoView.ts` + Sea Forts + Sloop-safe / Galleon-danger reef grounding physics.
 
-- [ ] **Lesson 6 — 24-Minute Day/Night Cycle, Sky Shader & Storm Squalls**
+- [x] **Lesson 6 — 24-Minute Day/Night Cycle, Sky Shader & Storm Squalls**
   - *Learn:* `THREE.Sky` atmospheric scattering, sun/moon orbit (`DirectionalLight` shadow frustum following the player ship!), automatic dusk Ship Lanterns (`PointLight` + emissive), `THREE.FogExp2`, Storm Weather FSM (rain streaks, wind surges, lightning flashes, storm wave amplification).
   - *Tips:* Shadows look blurry if stretched over `4000m`—center the `DirectionalLight`'s shadow camera around the **player ship** (`±120m` shadow box) every frame and snap to texel increments to prevent shadow shimmering!
   - *Build:* `SkyWeatherSystem.ts` with Dawn/Noon/Sunset/Night transitions and playable Storm Squalls.
 
-- [ ] **Lesson 7 — 3D Broadside Ballistics, Object Pooling & Hull/Sail Damage**
+- [x] **Lesson 7 — 3D Broadside Ballistics, Object Pooling & Hull/Sail Damage**
   - *Learn:* Pre-allocated Object Pools + `InstancedMesh` cannonballs/splashes/smoke, 3D projectile gravity + `60%` ship velocity inheritance, Port/Starboard/Smart-Click broadside aiming arcs, recoil impulses, Roundshot (hull + flooding leaks), Chain-shot (sail HP), Grapeshot (reload delay), and Ramming physics.
   - *Tips:* Draw a subtle 3D dotted water arc or floating broadside reticle showing where cannons will land based on *current hull roll*—this makes wave-crest aiming intuitive and super rewarding.
   - *Build:* `BallisticsPool.ts` + `CombatSystem.ts` + visible tattered sails, hull leaks (`R` repair), and sinking ship tilt/submerge animation.
@@ -492,6 +492,55 @@ Keep **zero `three` or `window` imports** inside `src/sim/`:
 2. **Moving Shadows:** Sailing past islands still casts crisp shadows from trees, rocks, and ship masts (`sunLight` + `sunLight.target` follow the ship).
 3. **Dusk Lanterns:** Ship `bowLantern` (`PointLight` + emissive intensity) automatically fades ON at dusk/night and OFF at noon.
 4. **Storm Squall:** Switching weather to `StormSquall` thickens `FogExp2`, boosts wind & wave scale, drops rain streaks around the camera, and flashes lightning!
+
+---
+
+## 7G. LESSON 7 — 3D Broadside Ballistics, Object Pooling & Hull/Sail Damage
+
+> **Goal:** Build real-time **3D Naval Combat** with zero-GC **Object Pooling + `InstancedMesh`** cannonballs/splashes/smoke (`src/world/BallisticsPool.ts`), pure-TS ballistics & damage (`src/sim/combat/CombatSystem.ts`), `Q`/`E` Port/Starboard & Left-Click Smart Broadside aiming, `1`/`2`/`3` ammo switching (**Roundshot / Chain-shot / Grapeshot**), `R` emergency repairs, recoil impulses, and ship-to-ship **Ramming**!
+
+### 7G.1 Core Combat Systems
+1. **Pure Simulation (`src/sim/constants/AmmoSpecs.ts` & `src/sim/combat/CombatSystem.ts`):**
+   - `Roundshot` (`1`): High hull damage + triggers flooding leak (`floodWaterMass` rises until patched with `R`!).
+   - `Chain-shot` (`2`): Tears enemy sails (`sailHp`), crippling speed without sinking cargo!
+   - `Grapeshot` (`3`): Slows crew reload (`reloadPenaltyTimer`) to win broadside trades.
+   - **60% Ship Velocity Inheritance:** Cannonballs inherit `0.6 × (ship.vx, ship.vz)` so moving ships lead their shots naturally!
+   - **Hull Roll Firing Angle:** Firing Port (`Q`) or Starboard (`E`) launches cannonballs along the ship's **tilted broadside normal** (so wave crests lob farther and troughs fire short!).
+2. **Object Pooling & `InstancedMesh` (`src/world/BallisticsPool.ts`):**
+   - Pre-allocate fixed arrays (`MAX_PROJECTILES = 128`, `MAX_PARTICLES = 256`) at startup—**zero `new THREE.Mesh()` during combat**!
+   - Render all active cannonballs in **1 `InstancedMesh` draw call** and all water splashes / muzzle smoke puffs in **1–2 `InstancedMesh` draw calls**.
+3. **3D Broadside Aiming Reticle / Dotted Arc (`Q` / `E` / `Left-Click`):**
+   - Project where Port/Starboard cannons will splash on `y = 0` based on current ship velocity and hull roll so aiming on swells feels tactile and readable.
+
+### 7G.2 Lesson 7 Verification Checkpoints (Before Lesson 8!)
+1. **Zero-Allocation Combat:** Firing rapid 6-cannon broadsides spawns zero new Three.js meshes (`renderer.info.memory.geometries` stays flat).
+2. **Velocity & Roll Physics:** Firing while turning/rolling visibly tilts the volley arc and applies a crisp **broadside recoil roll** to your ship.
+3. **Three Ammo Types (`1/2/3`) + Target Practice:** Hitting a floating test target hull/fort deals Roundshot hull leaks, Chain-shot sail damage, or Grapeshot reload slow.
+4. **Emergency Repair (`R`) & Sinking:** Taking flood damage visibly sinks the waterline deeper (`draftOffset` grows) until patched with `R`, or capsizes/sinks at `0` Hull HP!
+
+---
+
+## 7H. LESSON 8 — 3D Spatial Audio, Adaptive Music & AAA Game Feel
+
+> **Goal:** Build `src/engine/AudioSystem.ts` using `THREE.AudioListener` + WebAudio gain buses (`Master / Ocean / SFX / Music`), procedural WebAudio synthesis + optional `.ogg/.mp3` buffer overrides, distance-delayed & low-pass cannon/thunder booms, wind-driven ocean/creak layering, plus **Camera Trauma Shake** and **Micro Hit-Stop** for tactile AAA naval combat!
+
+### 7H.1 Audio Architecture & Game Feel
+1. **Browser Autoplay Unlock:**
+   - Browsers block WebAudio until the first pointer/key gesture. Call `audio.unlock()` on first `pointerdown`/`keydown`.
+2. **4-Bus Gain Routing (`Master → Ocean / SFX / Music`):**
+   - Expose bus volume sliders in `lil-gui` (`master`, `ocean`, `sfx`, `music`, `muted`) so sound mixes cleanly.
+3. **Zero-Asset Procedural WebAudio + Optional `.ogg` Overrides:**
+   - Synthesize cannon blasts (low punch + filtered noise crack, pitch-varied `0.92–1.08`), water splashes, wood splinter hits, hull creaks, anchor chain rattle, ocean surf, and wind howling directly via WebAudio nodes—so audio works immediately with zero external downloads, while letting real `.ogg/.mp3` clips plug in later!
+4. **Speed-of-Sound Delay & Low-Pass Distance Filtering:**
+   - Cannon & lightning thunder schedule delayed playback `delay = dist / 343` with a `BiquadFilterNode` (`lowpass`) whose cutoff drops from `4500 Hz` up close down to `~350 Hz` across kilometers!
+5. **Camera Trauma Shake & Micro Hit-Stop:**
+   - Add `cameraDirector.addTrauma(0..1)` (squared `shake = trauma²` so tiny hits feel crisp and ramming shakes hard!) and `engine.triggerHitStop(durationSec, scale)` for visceral broadside/ramming impact!
+
+### 7H.2 Lesson 8 Verification Checkpoints (Before Lesson 9!)
+1. **Audio Unlocks Cleanly:** Clicking or pressing a key starts continuous ocean surf & wind that crossfades louder during `StormSquall` / high speed.
+2. **Spatial & Varied Broadsides:** Firing `Q`/`E` plays layered multi-cannon booms with pitch variation (`0.92–1.08`), muffled splashes at distance, and wood splinter impacts on hit.
+3. **Hull Creaks & Thunder Delay:** Heavy wave roll triggers wood creaks, and storm lightning triggers delayed deep thunder (`dist / 343`).
+4. **Trauma Shake & Hit-Stop:** Firing broadsides, taking hits, and bow ramming visibly kick the camera and trigger a crisp micro hit-stop!
 
 ---
 

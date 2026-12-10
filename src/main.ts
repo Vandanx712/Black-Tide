@@ -15,6 +15,18 @@ import { SkyWeatherSystem } from './world/SkyWeatherSystem'
 import { createEnvironmentState, stepEnvironmentSimulation } from './sim/world/EnvironmentState'
 import { OceanSimulation } from './world/environment/ocean/OceanSimulation'
 import { createShipBuoyancyState, stepShipBuoyancy } from './sim/physics/ShipBuoyancy'
+import {
+  createProjectilePool,
+  createShipCombatState,
+  fireBroadside,
+  resolveShipRamming,
+  stepCombatSimulation,
+  triggerEmergencyRepair,
+  type Broadside,
+  type CombatEventCallbacks,
+  type CombatTarget,
+} from './sim/combat/CombatSystem'
+import { BallisticsPool } from './world/BallisticsPool'
 
 const app = document.getElementById("app")
 if (!app) throw new Error("Missing #app container")
@@ -25,6 +37,7 @@ const shipBuoyancy = createShipBuoyancyState()
 ship.root.rotation.order = 'YXZ';
 
 const input = new InputManager()
+const mouseNdc = new THREE.Vector2(0, 0);
 const sphereGeo = new THREE.SphereGeometry(0.35, 12, 12);
 const sphereMat = new THREE.MeshBasicMaterial({ color: 0xffcc00 });
 const bowSphere = new THREE.Mesh(sphereGeo, sphereMat);
@@ -41,6 +54,12 @@ const oceanSim = new OceanSimulation();
 const shipSim = createShipSimState('sloop');
 const world = createArchipelago(1715)
 const shipInput: ShipInput = { steer: 0 };
+let aimedBroadside: Broadside = 1;
+
+window.addEventListener('mousemove', (e) => {
+  mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
+  mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+});
 
 // 2. Register discrete one-shot actions (W / S sails, Space anchor)
 input.onPress('KeyW', () => stepSailLevel(shipSim, 1));
@@ -48,6 +67,12 @@ input.onPress('KeyS', () => stepSailLevel(shipSim, -1));
 input.onPress('Space', () => toggleAnchor(shipSim));
 input.onPress('KeyC', () => cameraDirector.togglePreset());
 input.onPress('KeyP', () => cameraDirector.playIntroCutscene(shipSim.x, shipSim.z, shipSim.yaw));
+input.onPress('KeyQ', () => fireBroadside(shipSim, playerCombat, -1, shipBuoyancy.roll, shipBuoyancy.y, projectilePool, combatEvents));
+input.onPress('KeyE', () => fireBroadside(shipSim, playerCombat, 1, shipBuoyancy.roll, shipBuoyancy.y, projectilePool, combatEvents));
+input.onPress('Digit1', () => { playerCombat.selectedAmmo = 'roundshot'; });
+input.onPress('Digit2', () => { playerCombat.selectedAmmo = 'chainshot'; });
+input.onPress('Digit3', () => { playerCombat.selectedAmmo = 'grapeshot'; });
+input.onPress('KeyR', () => triggerEmergencyRepair(shipSim, playerCombat));
 
 const tmpArrowDir = new THREE.Vector3(0, 0, -1);
 
@@ -72,10 +97,18 @@ const engine = new Engine(app, {
     const steerRight = input.isDown('KeyD') || input.isDown('ArrowRight') ? 1 : 0;
     shipInput.steer = steerLeft - steerRight;
 
-    stepShipPhysics(shipSim, shipInput, wind, dt, 0, world);
+    const spec = SHIP_SPECS[shipSim.shipClass];
+    stepShipPhysics(
+      shipSim,
+      shipInput,
+      wind,
+      dt,
+      playerCombat.floodWaterKg,
+      playerCombat.sailHp / spec.maxSailHp,
+      world
+    );
 
     // 3. Synchronized 4-point wave buoyancy with ship inertia & crosswind heel
-    const spec = SHIP_SPECS[shipSim.shipClass];
     stepShipBuoyancy(
       shipBuoyancy,
       shipSim,
@@ -84,7 +117,8 @@ const engine = new Engine(app, {
       envSim.simTime,
       oceanSim.waveScale,
       dt,
-      oceanSim.waves
+      oceanSim.waves,
+      (playerCombat.floodWaterKg / 24_000) * 1.6
     );
 
     ocean.follow(shipSim.x, shipSim.z);
@@ -93,13 +127,49 @@ const engine = new Engine(app, {
     ship.root.rotation.set(
       shipBuoyancy.pitch,
       shipSim.yaw,
-      shipBuoyancy.roll + shipSim.turnHeel
+      shipBuoyancy.roll + shipSim.turnHeel + playerCombat.recoilRollOffset
     );
+    ship.setDamageVisuals(playerCombat.sailHp / spec.maxSailHp, playerCombat.sinkProgress);
 
     // 4. Visual feedback on ship rig (rudder swing + sail furled/battle/full)
     ship.rudderPivot.rotation.y = shipSim.rudderAngle * 0.55;
     const targetSailScaleY = shipSim.sailLevel === 0 ? 0.15 : shipSim.sailLevel === 0.5 ? 0.65 : 1.0;
     ship.sailRig.scale.y += (targetSailScaleY - ship.sailRig.scale.y) * (1 - Math.exp(-8 * dt));
+
+    // 5. Practice Target Ship + Ramming + Swept Projectile Simulation
+    const targetSpec = SHIP_SPECS[targetSim.shipClass];
+    stepShipPhysics(
+      targetSim,
+      { steer: 0 },
+      wind,
+      dt,
+      targetCombat.floodWaterKg,
+      targetCombat.sailHp / targetSpec.maxSailHp,
+      world
+    );
+    stepShipBuoyancy(
+      targetBuoyancy,
+      targetSim,
+      targetSpec,
+      wind,
+      envSim.simTime,
+      oceanSim.waveScale,
+      dt,
+      oceanSim.waves,
+      (targetCombat.floodWaterKg / 24_000) * 1.6
+    );
+    targetView.root.position.set(targetSim.x, targetBuoyancy.y, targetSim.z);
+    targetView.root.rotation.set(
+      targetBuoyancy.pitch,
+      targetSim.yaw,
+      targetBuoyancy.roll + targetSim.turnHeel + targetCombat.recoilRollOffset
+    );
+    targetView.setDamageVisuals(targetCombat.sailHp / targetSpec.maxSailHp, targetCombat.sinkProgress);
+
+    combatTargets[0].y = shipBuoyancy.y;
+    combatTargets[1].y = targetBuoyancy.y;
+    resolveShipRamming(combatTargets[0], combatTargets[1]);
+    stepCombatSimulation(projectilePool, combatTargets, dt, combatEvents);
 
     const pose = shipBuoyancy.pose;
     buoyancyGroup.visible = debugOverlay.state.showBuoyancySpheres;
@@ -159,6 +229,22 @@ const engine = new Engine(app, {
       frameDt,
       oceanSim.waves
     );
+
+
+    ballisticsPool.updateAimArc(
+      cameraDirector.mode !== 'CUTSCENE' && !playerCombat.sunk,
+      shipSim.x,
+      shipBuoyancy.y,
+      shipSim.z,
+      shipSim.yaw,
+      shipSim.vx,
+      shipSim.vz,
+      shipBuoyancy.roll,
+      shipSim.shipClass,
+      playerCombat.selectedAmmo,
+      aimedBroadside
+    );
+    ballisticsPool.updateVisuals(projectilePool, frameDt);
   },
   onAfterFrame: () => debugOverlay.stats.end()
 })
@@ -182,8 +268,47 @@ oceanSim.syncFromEnvironment(envSim, wind)
 ocean.syncAtmosphere(skyWeather, wind, oceanSim.waves)
 ocean.update(envSim.simTime, oceanSim.waveScale)
 
+const projectilePool = createProjectilePool();
+const ballisticsPool = new BallisticsPool();
+engine.scene.add(ballisticsPool.root);
+
+const combatEvents: CombatEventCallbacks = {
+  onMuzzleFire: (x, y, z, dx, dz) => ballisticsPool.spawnMuzzleBurst(x, y, z, dx, dz),
+  onWaterSplash: (x, z) => ballisticsPool.spawnWaterSplash(x, z),
+  onHullHit: (x, y, z, _ammo, region) => ballisticsPool.spawnHitBurst(x, y, z, region),
+};
+
+engine.renderer.domElement.addEventListener('mousedown', (e) => {
+  if (e.button === 0 && cameraDirector.mode !== 'CUTSCENE') {
+    fireBroadside(shipSim, playerCombat, aimedBroadside, shipBuoyancy.roll, shipBuoyancy.y, projectilePool, combatEvents);
+  }
+});
+
+const playerCombat = createShipCombatState('player', shipSim.shipClass);
+
+// Practice Target Brigantine to test Roundshot leaks, Chainshot sails, Grapeshot & Ramming!                                                                            
+const targetView = new ShipView();
+targetView.root.rotation.order = 'YXZ';
+engine.scene.add(targetView.root);
+const targetSim = createShipSimState('brigantine');
+targetSim.x = -50;
+targetSim.z = -85;
+targetSim.yaw = Math.PI * 0.3;
+targetSim.sailLevel = 0;
+const targetCombat = createShipCombatState('target-brig', 'brigantine');
+const targetBuoyancy = createShipBuoyancyState();
+
+const combatTargets: CombatTarget[] = [
+  { ship: shipSim, combat: playerCombat, y: 0 },
+  { ship: targetSim, combat: targetCombat, y: 0 },
+];
+
 engine.scene.add(ship.root)
 engine.scene.add(buoyancyGroup)
 
-debugOverlay = new DebugOverlay(engine, ship, shipSim, wind, skyWeather, ocean)
+debugOverlay = new DebugOverlay(engine, ship, shipSim, wind, skyWeather, ocean, {
+  player: playerCombat,
+  target: targetCombat,
+  pool: projectilePool,
+})
 engine.start()

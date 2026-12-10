@@ -89,6 +89,7 @@ export function stepShipPhysics(
     wind: WindState,
     dt: number,
     extraMassKg = 0,
+    sailHpRatio=1,
     world?: ArchipelagoWorld
 ): void {
     const spec: ShipSpec = SHIP_SPECS[state.shipClass];
@@ -119,7 +120,8 @@ export function stepShipPhysics(
     state.pointOfSailFactor = posFactor;
 
     const sailActive = state.anchorDropped ? 0 : state.sailLevel;
-    const thrustAccel = (spec.maxSailForce * sailActive * posFactor * wind.strength) / totalMass;
+    const sailHealthScale = 0.25 + 0.75 * sailHpRatio;
+    const thrustAccel = (spec.maxSailForce * sailActive * sailHealthScale * posFactor * wind.strength) / totalMass;
 
     // Quadratic forward water drag (naturally caps top speed ~16/14/11.5 m/s)                                                                                               
     const anchorMul = state.anchorDropped ? spec.anchorDragMultiplier : 1.0;
