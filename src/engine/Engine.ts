@@ -24,6 +24,8 @@ export class Engine{
     private rafId : number | null = null
     private lastTimestamp = 0
     private accumulator = 0
+    private hitStopTimer = 0
+    private hitStopScale = 1
 
     constructor(container: HTMLElement, callbacks: EngineCallbacks){
         this.container = container
@@ -62,6 +64,11 @@ export class Engine{
         this.rafId = null
     }
 
+    public triggerHitStop(durationSec = 0.065, scale = 0.2):void{
+        this.hitStopTimer = Math.max(this.hitStopTimer, durationSec)
+        this.hitStopScale = scale
+    }
+
     private readonly loop = (timestamp:number):void =>{
         this.callbacks.onBeforeFrame?.()
 
@@ -71,7 +78,12 @@ export class Engine{
         const clampedDelta = Math.min(rawDeltaSec, Engine.MAX_FRAME_DELTA)
 
         if(!this.paused){
-            this.accumulator += clampedDelta * this.timeScale
+            let effectiveScale = this.timeScale
+            if(this.hitStopTimer > 0){
+                this.hitStopTimer = Math.max(0, this.hitStopTimer - clampedDelta)
+                effectiveScale *= this.hitStopScale
+            }
+            this.accumulator += clampedDelta * effectiveScale
 
             while(this.accumulator >= Engine.FIXED_DT){
                 this.callbacks.onFixedUpdate(Engine.FIXED_DT)

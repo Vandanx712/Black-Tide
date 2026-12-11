@@ -27,6 +27,7 @@ import {
   type CombatTarget,
 } from './sim/combat/CombatSystem'
 import { BallisticsPool } from './world/BallisticsPool'
+import { AudioSystem } from './engine/AudioSystem'
 
 const app = document.getElementById("app")
 if (!app) throw new Error("Missing #app container")
@@ -55,6 +56,22 @@ const shipSim = createShipSimState('sloop');
 const world = createArchipelago(1715)
 const shipInput: ShipInput = { steer: 0 };
 let aimedBroadside: Broadside = 1;
+let prevLightningFlash = 0;
+
+function firePlayerBroadside(side: Broadside): void {
+  const fired = fireBroadside(
+    shipSim,
+    playerCombat,
+    side,
+    shipBuoyancy.roll,
+    shipBuoyancy.y,
+    projectilePool,
+    combatEvents
+  );
+  if (fired) {
+    cameraDirector.addTrauma(0.28);
+  }
+}
 
 window.addEventListener('mousemove', (e) => {
   mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
@@ -64,11 +81,14 @@ window.addEventListener('mousemove', (e) => {
 // 2. Register discrete one-shot actions (W / S sails, Space anchor)
 input.onPress('KeyW', () => stepSailLevel(shipSim, 1));
 input.onPress('KeyS', () => stepSailLevel(shipSim, -1));
-input.onPress('Space', () => toggleAnchor(shipSim));
+input.onPress('Space', () => {
+  toggleAnchor(shipSim);
+  audio.playAnchorChain(shipSim.anchorDropped && !shipSim.anchorRaising);
+});
 input.onPress('KeyC', () => cameraDirector.togglePreset());
 input.onPress('KeyP', () => cameraDirector.playIntroCutscene(shipSim.x, shipSim.z, shipSim.yaw));
-input.onPress('KeyQ', () => fireBroadside(shipSim, playerCombat, -1, shipBuoyancy.roll, shipBuoyancy.y, projectilePool, combatEvents));
-input.onPress('KeyE', () => fireBroadside(shipSim, playerCombat, 1, shipBuoyancy.roll, shipBuoyancy.y, projectilePool, combatEvents));
+input.onPress('KeyQ', () => firePlayerBroadside(-1));
+input.onPress('KeyE', () => firePlayerBroadside(1));
 input.onPress('Digit1', () => { playerCombat.selectedAmmo = 'roundshot'; });
 input.onPress('Digit2', () => { playerCombat.selectedAmmo = 'chainshot'; });
 input.onPress('Digit3', () => { playerCombat.selectedAmmo = 'grapeshot'; });
@@ -168,7 +188,12 @@ const engine = new Engine(app, {
 
     combatTargets[0].y = shipBuoyancy.y;
     combatTargets[1].y = targetBuoyancy.y;
-    resolveShipRamming(combatTargets[0], combatTargets[1]);
+    const ramSpeed = resolveShipRamming(combatTargets[0], combatTargets[1]);
+    if (ramSpeed > 3.5) {
+      cameraDirector.addTrauma(Math.min(0.9, 0.45 + ramSpeed * 0.04));
+      engine.triggerHitStop(0.07, 0.2);
+      audio.playWoodHit(engine.camera, (shipSim.x + targetSim.x) * 0.5, shipBuoyancy.y + 1.5, (shipSim.z + targetSim.z) * 0.5);
+    }
     stepCombatSimulation(projectilePool, combatTargets, dt, combatEvents);
 
     const pose = shipBuoyancy.pose;
@@ -218,6 +243,19 @@ const engine = new Engine(app, {
     ocean.syncAtmosphere(skyWeather, wind, oceanSim.waves);
     ocean.update(envSim.simTime, oceanSim.waveScale, debugOverlay.state.oceanWireframe);
 
+    const flash = skyWeather.lightningSystem.flashIntensity;
+    if (prevLightningFlash < 0.5 && flash >= 0.85) {
+      const lx = skyWeather.lightningSystem.flashLight.position.x;
+      const lz = skyWeather.lightningSystem.flashLight.position.z;
+      audio.playThunder(
+        Math.hypot(lx - shipSim.x, lz - shipSim.z),
+        lx,
+        lz,
+        engine.camera
+      );
+    }
+    prevLightningFlash = flash;
+
     cameraDirector.update(
       ship.root,
       shipSim.x,
@@ -230,6 +268,16 @@ const engine = new Engine(app, {
       oceanSim.waves
     );
 
+    audio.update(
+      frameDt,
+      wind.strength,
+      Math.abs(shipSim.forwardSpeed),
+      shipBuoyancy.rollVel,
+      envSim.stormIntensity,
+      projectilePool.activeCount > 0,
+      envSim.rainIntensity,
+      engine.camera
+    );
 
     ballisticsPool.updateAimArc(
       cameraDirector.mode !== 'CUTSCENE' && !playerCombat.sunk,
@@ -268,19 +316,30 @@ oceanSim.syncFromEnvironment(envSim, wind)
 ocean.syncAtmosphere(skyWeather, wind, oceanSim.waves)
 ocean.update(envSim.simTime, oceanSim.waveScale)
 
+const audio = new AudioSystem(engine.camera);
 const projectilePool = createProjectilePool();
 const ballisticsPool = new BallisticsPool();
 engine.scene.add(ballisticsPool.root);
 
 const combatEvents: CombatEventCallbacks = {
-  onMuzzleFire: (x, y, z, dx, dz) => ballisticsPool.spawnMuzzleBurst(x, y, z, dx, dz),
-  onWaterSplash: (x, z) => ballisticsPool.spawnWaterSplash(x, z),
-  onHullHit: (x, y, z, _ammo, region) => ballisticsPool.spawnHitBurst(x, y, z, region),
+  onMuzzleFire: (x, y, z, dx, dz) => {
+    ballisticsPool.spawnMuzzleBurst(x, y, z, dx, dz);
+    audio.playCannon(engine.camera, x, y, z);
+  },
+  onWaterSplash: (x, z) => {
+    ballisticsPool.spawnWaterSplash(x, z);
+    audio.playSplash(engine.camera, x, z);
+  },
+  onHullHit: (x, y, z, _ammo, region) => {
+    ballisticsPool.spawnHitBurst(x, y, z, region);
+    audio.playWoodHit(engine.camera, x, y, z);
+    cameraDirector.addTrauma(0.2);
+  },
 };
 
 engine.renderer.domElement.addEventListener('mousedown', (e) => {
   if (e.button === 0 && cameraDirector.mode !== 'CUTSCENE') {
-    fireBroadside(shipSim, playerCombat, aimedBroadside, shipBuoyancy.roll, shipBuoyancy.y, projectilePool, combatEvents);
+    firePlayerBroadside(aimedBroadside);
   }
 });
 
@@ -310,5 +369,5 @@ debugOverlay = new DebugOverlay(engine, ship, shipSim, wind, skyWeather, ocean, 
   player: playerCombat,
   target: targetCombat,
   pool: projectilePool,
-})
+}, audio)
 engine.start()

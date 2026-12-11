@@ -8,6 +8,7 @@ import type { SkyWeatherSystem } from "../world/SkyWeatherSystem";
 import type { OceanMesh } from "../world/OceanMesh";
 import type { EnvironmentQualityLevel } from "../world/environment/QualitySettings";
 import type { ProjectilePool, ShipCombatState } from "../sim/combat/CombatSystem";
+import type { AudioSystem } from "./AudioSystem";
 
 export interface DebugOverlayState {
     showAxes: boolean;
@@ -37,7 +38,8 @@ export class DebugOverlay {
         wind: WindState,
         skyWeather: SkyWeatherSystem,
         ocean?: OceanMesh,
-        combatDebug?: { player: ShipCombatState; target: ShipCombatState; pool: ProjectilePool }
+        combatDebug?: { player: ShipCombatState; target: ShipCombatState; pool: ProjectilePool },
+        audio?: AudioSystem
     ) {
         this.stats = new Stats();
         this.stats.showPanel(0);
@@ -108,6 +110,17 @@ export class DebugOverlay {
             combatFolder.add(combatDebug.pool, "activeCount").name("Active Shells").listen();
             combatFolder.add(combatDebug.pool, "peakActiveCount").name("Peak Shells").listen();
             combatFolder.add(combatDebug.pool, "evictedCount").name("Pool Evictions").listen();
+        }
+
+        if (audio) {
+            const audioFolder = this.gui.addFolder("Audio");
+            const sync = () => audio.syncVolumes();
+            audioFolder.add(audio.volumes, "muted").name("Mute All").onChange(sync);
+            audioFolder.add(audio.volumes, "master", 0, 1, 0.05).name("Master").onChange(sync);
+            audioFolder.add(audio.volumes, "ocean", 0, 1, 0.05).name("Ocean").onChange(sync);
+            audioFolder.add(audio.volumes, "weather", 0, 1, 0.05).name("Weather").onChange(sync);
+            audioFolder.add(audio.volumes, "sfx", 0, 1, 0.05).name("Cannons & SFX").onChange(sync);
+            audioFolder.add(audio.volumes, "music", 0, 1, 0.05).name("Music").onChange(sync);
         }
 
         window.addEventListener("keydown", this.handleKeyDown);

@@ -487,8 +487,8 @@ export function stepCombatSimulation(
 }
 
 /** 2D OBB-vs-OBB Separating Axis Theorem (SAT) across all 4 hull axes */
-export function resolveShipRamming(a: CombatTarget, b: CombatTarget): void {
-    if (a.combat.sunk || b.combat.sunk) return;
+export function resolveShipRamming(a: CombatTarget, b: CombatTarget): number {
+    if (a.combat.sunk || b.combat.sunk) return 0;
 
     const specA = SHIP_SPECS[a.ship.shipClass];
     const specB = SHIP_SPECS[b.ship.shipClass];
@@ -530,10 +530,10 @@ export function resolveShipRamming(a: CombatTarget, b: CombatTarget): void {
         return true;
     };
 
-    if (!testAxis(aRightX, aRightZ)) return;
-    if (!testAxis(aFwdX, aFwdZ)) return;
-    if (!testAxis(bRightX, bRightZ)) return;
-    if (!testAxis(bFwdX, bFwdZ)) return;
+    if (!testAxis(aRightX, aRightZ)) return 0;
+    if (!testAxis(aFwdX, aFwdZ)) return 0;
+    if (!testAxis(bRightX, bRightZ)) return 0;
+    if (!testAxis(bFwdX, bFwdZ)) return 0;
 
     // Ensure MTV normal points from A -> B                                                                                                                               
     if (dx * mtvX + dz * mtvZ < 0) {
@@ -553,7 +553,7 @@ export function resolveShipRamming(a: CombatTarget, b: CombatTarget): void {
     const relVx = a.ship.vx - b.ship.vx;
     const relVz = a.ship.vz - b.ship.vz;
     const closingSpeed = relVx * mtvX + relVz * mtvZ;
-    if (closingSpeed <= 0) return;
+    if (closingSpeed <= 0) return 0;
 
     const impulse = (1.35 * closingSpeed) / (1 / massA + 1 / massB);
     a.ship.vx -= (impulse / massA) * mtvX;
@@ -574,5 +574,7 @@ export function resolveShipRamming(a: CombatTarget, b: CombatTarget): void {
         a.combat.hullHp = Math.max(0, a.combat.hullHp - dmgToA);
         if (b.combat.hullHp <= 0) b.combat.sunk = true;
         if (a.combat.hullHp <= 0) a.combat.sunk = true;
+        return closingSpeed;
     }
+    return 0;
 }

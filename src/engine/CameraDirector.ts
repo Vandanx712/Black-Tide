@@ -50,6 +50,9 @@ export class CameraDirector {
     private lastMouseX = 0;
     private lastMouseY = 0;
 
+    private trauma = 0;
+    private shakeTime = 0;
+
     private posCurve: THREE.CatmullRomCurve3 | null = null;
     private lookCurve: THREE.CatmullRomCurve3 | null = null;
     private cutsceneElapsed = 0;
@@ -82,6 +85,10 @@ export class CameraDirector {
 
     public togglePreset(): void {
         this.setPreset(this.preset === 'TACTICAL' ? 'HULL' : 'TACTICAL');
+    }
+
+    public addTrauma(amount: number): void {
+        this.trauma = Math.min(1, this.trauma + amount);
     }
 
     /** Plays sweeping intro flyover and settles directly into the active preset */
@@ -195,6 +202,15 @@ export class CameraDirector {
 
         this.camera.position.copy(this.smoothedPos);
         this.camera.lookAt(this.smoothedTarget);
+
+        this.shakeTime += dt;
+        if (this.trauma > 0) {
+            const shake = this.trauma * this.trauma;
+            this.camera.position.x += Math.sin(this.shakeTime * 47) * shake * 0.55;
+            this.camera.position.y += Math.cos(this.shakeTime * 53) * shake * 0.45;
+            this.camera.rotation.z += Math.sin(this.shakeTime * 39) * shake * 0.035;
+            this.trauma = Math.max(0, this.trauma - dt * 1.85);
+        }
     }
 
     private readonly handleMouseDown = (e: MouseEvent): void => {

@@ -303,7 +303,7 @@ Black-Tide/
   - *Tips:* Draw a subtle 3D dotted water arc or floating broadside reticle showing where cannons will land based on *current hull roll*—this makes wave-crest aiming intuitive and super rewarding.
   - *Build:* `BallisticsPool.ts` + `CombatSystem.ts` + visible tattered sails, hull leaks (`R` repair), and sinking ship tilt/submerge animation.
 
-- [ ] **Lesson 8 — 3D Spatial Audio, Adaptive Music & AAA Game Feel**
+- [x] **Lesson 8 — 3D Spatial Audio, Adaptive Music & AAA Game Feel**
   - *Learn:* `THREE.AudioListener` + `PositionalAudio` rolloff curves, WebAudio gain buses (`Master/Ocean/SFX/Music`), wind-driven ocean/creak layering, distance-delayed cannon/thunder booms, camera trauma shake, and hit-stop `timeScale` micro-dips.
   - *Tips:* Vary cannon & splash playback rate slightly (`0.92–1.08`) on every shot so a 6-cannon broadside sounds like roaring timber and iron rather than an identical machine-gun sample.
   - *Build:* `AudioSystem.ts` + complete naval soundscape, hull creaks, thunder delay, and combat camera shake.
@@ -541,6 +541,30 @@ Keep **zero `three` or `window` imports** inside `src/sim/`:
 2. **Spatial & Varied Broadsides:** Firing `Q`/`E` plays layered multi-cannon booms with pitch variation (`0.92–1.08`), muffled splashes at distance, and wood splinter impacts on hit.
 3. **Hull Creaks & Thunder Delay:** Heavy wave roll triggers wood creaks, and storm lightning triggers delayed deep thunder (`dist / 343`).
 4. **Trauma Shake & Hit-Stop:** Firing broadsides, taking hits, and bow ramming visibly kick the camera and trigger a crisp micro hit-stop!
+
+---
+
+## 7I. LESSON 9 — Living Archipelago: AI Ships (FSM), Convoys & Loot Extraction
+
+> **Goal:** Turn the archipelago into a living sandbox with **AI Pirate/Navy/Merchant Captains** (`src/sim/ai/AIShipController.ts`), **Floating Gold Chests** (`CargoLootSystem.ts`) that stack visibly on your deck and add real mass, and **Friendly Port Extraction** (`F` to bank Gold & restock Timber)!
+
+### 7I.1 Core Gameplay Systems
+1. **Pure-TS Finite State Machine (`AIShipController.ts`):**
+   - **AI Roles:** `merchant` (flees & drops rich Gold Chests when sunk), `escort` (Navy Brigantine defending convoys), `hunter` (aggressive Sloop/Galleon).
+   - **States:** `PATROL` → `INTERCEPT` → `BROADSIDE_ORBIT` → `TACK_INTO_WIND` → `FLEE_AND_REPAIR`.
+   - **Zero Cheating:** AI captains pass `{ steer }` and `sailLevel` into the **exact same `stepShipPhysics` + `fireBroadside` + `WindSystem`** as the player!
+   - **Smart Reef Avoidance:** Probe `world.getWaterDepthAt(lookAheadX, lookAheadZ)` along left/center/right rays to steer smoothly around islands & shallow reefs!
+   - **Broadside Crossing-the-T:** Aim to keep enemies `60°–110°` off the bow (broadside angle) and fire `Port` or `Starboard` automatically when lined up within cannon range!
+2. **Physical Plunder & Weight (`LootSystem.ts`):**
+   - Sinking an enemy ship spawns `2–5` floating **Gold Chests** with 1-point `WaveSystem` buoyancy!
+   - Pressing **`F`** near floating chests hauls them onto your ship's **visible deck stack** (each chest adds **`+350 kg`** mass to `stepShipPhysics`, slowing heavy haulers!).
+3. **Port Extraction (`F` inside Friendly Port Ring):**
+   - Sailing into a glowing Port ring (`Port Haven`, etc.) and pressing **`F`** banks carried chests into permanent **Banked Gold**, repairs Hull/Sails, and refills Timber!
+
+### 7I.2 Lesson 9 Verification Checkpoints (Before Lesson 10!)
+1. **Living Sea:** At least 3 AI ships (`Merchant`, `Navy Escort`, `Pirate Raider`) patrol islands, avoid reefs/beaches, and engage in broadside duels using real wind physics.
+2. **Risk-Reward Plunder:** Sinking an AI ship drops bobbing Gold Chests; pressing `F` stacks physical chests on your deck and increases ship mass.
+3. **Extraction Loop:** Sailing into a Port ring and pressing `F` banks Gold, clears deck chests, and repairs your ship!
 
 ---
 
