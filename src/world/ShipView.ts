@@ -25,6 +25,9 @@ export class ShipView {
         this.lanternMat
     );
     public readonly lanternLight = new THREE.PointLight(0xffaa33, 0, 26);
+    private readonly baseSailColor = new THREE.Color(0xf3ead8);
+    private readonly damagedSailColor = new THREE.Color(0x6b5b4b);
+    private readonly deckChests: THREE.Mesh[] = [];
 
     constructor() {
         this.root.name = "ShipRoot"
@@ -123,6 +126,29 @@ export class ShipView {
             startboardCannon.position.set(2.2, 1.9, zPos)
             this.root.add(startboardCannon)
         }
+
+        // 6. Pre-allocated Deck Cargo Chest Stack (16 slots, hidden until looted)
+        const chestGeo = new THREE.BoxGeometry(0.68, 0.44, 0.48);
+        const chestMat = new THREE.MeshStandardMaterial({
+            color: 0xd99b26,
+            metalness: 0.45,
+            roughness: 0.4,
+        });
+        for (let i = 0; i < 16; i++) {
+            const chest = new THREE.Mesh(chestGeo, chestMat);
+            const col = i % 2;
+            const row = Math.floor(i / 2) % 3;
+            const layer = Math.floor(i / 6);
+            chest.position.set(
+                (col === 0 ? -0.65 : 0.65),
+                1.97 + layer * 0.45,
+                0.75 + row * 0.62
+            );
+            chest.castShadow = true;
+            chest.visible = false;
+            this.deckChests.push(chest);
+            this.root.add(chest);
+        }
     }
 
     public setNightLantern(factor: number): void {
@@ -131,17 +157,24 @@ export class ShipView {
     }
 
     public setDamageVisuals(sailRatio: number, sinkProgress: number): void {
-        // Tattered darkened sails as Sail HP drops                                                                                                                         
-        this.sailMat.color.setRGB(
-            0.45 + 0.5 * sailRatio,
-            0.42 + 0.5 * sailRatio,
-            0.38 + 0.47 * sailRatio
-        );
+        // Tattered darkened sails as Sail HP drops while preserving faction sail tint
+        this.sailMat.color.copy(this.baseSailColor).lerp(this.damagedSailColor, 1 - sailRatio);
 
         if (sinkProgress > 0) {
             this.root.position.y -= sinkProgress * 9.0;
             this.root.rotation.z += sinkProgress * 0.45;
             this.root.rotation.x += sinkProgress * 0.35;
+        }
+    }
+
+    public setFactionSailColor(hex: number): void {
+        this.baseSailColor.setHex(hex);
+        this.sailMat.color.copy(this.baseSailColor);
+    }
+
+    public setDeckChestCount(count: number): void {
+        for (let i = 0; i < this.deckChests.length; i++) {
+            this.deckChests[i].visible = i < count;
         }
     }
 

@@ -308,7 +308,7 @@ Black-Tide/
   - *Tips:* Vary cannon & splash playback rate slightly (`0.92–1.08`) on every shot so a 6-cannon broadside sounds like roaring timber and iron rather than an identical machine-gun sample.
   - *Build:* `AudioSystem.ts` + complete naval soundscape, hull creaks, thunder delay, and combat camera shake.
 
-- [ ] **Lesson 9 — Living Archipelago: AI Ships (FSM), Convoys & Loot Extraction**
+- [x] **Lesson 9 — Living Archipelago: AI Ships (FSM), Convoys & Loot Extraction**
   - *Learn:* Finite State Machines (`Patrol`, `Intercept`, `BroadsideOrbit`, `TackIntoWind`, `RepairAndFlee`), AI steering using the *exact same* wind/rudder physics as the player, floating Gold Chests with 1-point wave buoyancy, physical chest stacking on deck (mass penalty!), and Port Extraction banking.
   - *Tips:* AI captains feel amazingly smart just by following one naval rule: *"Try to keep `60°–110°` off the player's bow (crossing the T / broadside angle) while avoiding reefs (`getDepthAt` look-ahead ray probes)."*
   - *Build:* `AIShipController.ts` + Merchant Convoys, Navy Escorts, Pirate Hunters, Loot Chests, and Port Banking loop.
@@ -565,6 +565,25 @@ Keep **zero `three` or `window` imports** inside `src/sim/`:
 1. **Living Sea:** At least 3 AI ships (`Merchant`, `Navy Escort`, `Pirate Raider`) patrol islands, avoid reefs/beaches, and engage in broadside duels using real wind physics.
 2. **Risk-Reward Plunder:** Sinking an AI ship drops bobbing Gold Chests; pressing `F` stacks physical chests on your deck and increases ship mass.
 3. **Extraction Loop:** Sailing into a Port ring and pressing `F` banks Gold, clears deck chests, and repairs your ship!
+
+---
+
+## 7J. LESSON 10 — React + Tailwind + Zustand UI, Live 3D Drydock & Save System
+
+> **Goal:** Bridge the 60fps Three.js engine cleanly into a **React + Tailwind CSS + Zustand** UI overlay using a typed **`EventBus`** (`src/engine/EventBus.ts`) throttled at `~15Hz` so React never chokes WebGL! Build a **Naval HUD** (Wind Compass, Sail/Anchor/Ammo/HP bars, Tactical Sea Chart Minimap), **Port Drydock Shop** (buy ship upgrades & switch Sloop/Brigantine/Galleon), and **`localStorage` Save Persistence**!
+
+### 7J.1 Architecture Rule: Zero React Re-Renders Inside the 60Hz Loop
+1. **Typed `EventBus` (`src/engine/EventBus.ts`):**
+   - Engine emits `hud:snapshot` at **15Hz (`~66ms`)** and UI commands (`ui:selectShip`, `ui:buyUpgrade`, `ui:toggleDrydock`) flow back to the engine cleanly.
+2. **Zustand Store (`src/store/useGameStore.ts`):**
+   - Holds UI-only state (HUD snapshot, Drydock open/closed, saved Banked Gold, owned upgrades, active ship class) + persists `bankedGold`, `ownedUpgrades`, and `shipClass` to `localStorage`.
+3. **Live 3D Drydock Orbit:**
+   - Opening the Drydock (`F` inside a Port or Drydock button) pauses/anchors the ship, orbits the camera around your ship in 3D, and lets you upgrade **Hull Plating / Sail Rigging / Cannon Battery** or switch **Sloop ↔ Brigantine ↔ Galleon**!
+
+### 7J.2 Lesson 10 Verification Checkpoints (Before Lesson 11!)
+1. **Zero 60Hz React Churn:** HUD updates smoothly at `~15Hz` (`stats.js` FPS stays locked!).
+2. **Wind Compass & Tactical Minimap:** Live SVG/Canvas Compass rotates with ship yaw + wind angle; Minimap plots islands, Ports, AI ships, and floating chests!
+3. **Live 3D Drydock & Save Persistence:** Buying an upgrade or switching ship class in Port deducts `bankedGold`, applies stats immediately, and persists across page refresh (`localStorage`).
 
 ---
 

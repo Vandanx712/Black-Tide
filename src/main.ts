@@ -28,6 +28,29 @@ import {
 } from './sim/combat/CombatSystem'
 import { BallisticsPool } from './world/BallisticsPool'
 import { AudioSystem } from './engine/AudioSystem'
+import {
+  createPlayerCargoState,
+  dropPlayerCargoOnSink,
+  extractAtPort,
+  spawnLootFromShip,
+  stepFloatingChests,
+  tryHarpoonChests,
+  type FloatingChest,
+  type LootDropProfile,
+} from './sim/entities/LootSystem'
+import {
+  buildPatrolRoute,
+  createAIShipAgent,
+  createConvoyState,
+  stepAIShip,
+  updateConvoySharedThreats,
+  type AIRole,
+  type AIShipAgent,
+  type ConvoyState,
+  type FormationOffset,
+} from './sim/ai/AIShipController'
+import { LootView } from './world/LootView'
+import type { ShipClassId } from './sim/constants/ShipSpecs'
 
 const app = document.getElementById("app")
 if (!app) throw new Error("Missing #app container")
@@ -55,8 +78,12 @@ const oceanSim = new OceanSimulation();
 const shipSim = createShipSimState('sloop');
 const world = createArchipelago(1715)
 const shipInput: ShipInput = { steer: 0 };
+const playerCargo = createPlayerCargoState();
+const floatingChests: FloatingChest[] = [];
 let aimedBroadside: Broadside = 1;
 let prevLightningFlash = 0;
+let playerCargoDroppedOnSink = false;
+let playerRespawnTimer = 0;
 
 function firePlayerBroadside(side: Broadside): void {
   const fired = fireBroadside(
@@ -94,6 +121,29 @@ input.onPress('Digit2', () => { playerCombat.selectedAmmo = 'chainshot'; });
 input.onPress('Digit3', () => { playerCombat.selectedAmmo = 'grapeshot'; });
 input.onPress('KeyR', () => triggerEmergencyRepair(shipSim, playerCombat));
 
+function resetPlayerAtSafeWater(): void {
+  const spec = SHIP_SPECS[shipSim.shipClass];
+  playerCombat.hullHp = spec.maxHullHp;
+  playerCombat.sailHp = spec.maxSailHp;
+  playerCombat.leakRateKgPerSec = 0;
+  playerCombat.floodWaterKg = 0;
+  playerCombat.timber = 6;
+  playerCombat.sunk = false;
+  playerCombat.sinkProgress = 0;
+  playerCargoDroppedOnSink = false;
+  playerRespawnTimer = 0;
+}
+
+input.onPress('KeyF', () => {
+  const port = ArchipelagoView.findPortAt(world, shipSim.x, shipSim.z);
+  if (port) {
+    extractAtPort(playerCargo, port.name);
+    resetPlayerAtSafeWater();
+  } else if (!playerCombat.sunk) {
+    tryHarpoonChests(playerCargo, floatingChests, shipSim.x, shipSim.z, shipSim.shipClass);
+  }
+});
+
 const tmpArrowDir = new THREE.Vector3(0, 0, -1);
 
 const vectorsGroup = new THREE.Group();
@@ -107,6 +157,9 @@ const engine = new Engine(app, {
   onFixedUpdate: (dt) => {
     // 1. Authoritative environment & wind step (shared between physics, buoyancy & ocean)
     stepEnvironmentSimulation(envSim, wind, dt);
+    if (debugOverlay.state.overrideWindStrength) {
+      wind.strength = debugOverlay.state.windStrength;
+    }
     const activeWaveScale = debugOverlay.state.overrideWaveScale
       ? debugOverlay.state.waveScale
       : envSim.waveScale;
@@ -123,12 +176,12 @@ const engine = new Engine(app, {
       shipInput,
       wind,
       dt,
-      playerCombat.floodWaterKg,
+      playerCombat.floodWaterKg + playerCargo.carriedMassKg,
       playerCombat.sailHp / spec.maxSailHp,
       world
     );
 
-    // 3. Synchronized 4-point wave buoyancy with ship inertia & crosswind heel
+    // 3. Synchronized 4-point wave buoyancy with ship inertia, flood & cargo draft
     stepShipBuoyancy(
       shipBuoyancy,
       shipSim,
@@ -138,7 +191,7 @@ const engine = new Engine(app, {
       oceanSim.waveScale,
       dt,
       oceanSim.waves,
-      (playerCombat.floodWaterKg / 24_000) * 1.6
+      ((playerCombat.floodWaterKg + playerCargo.carriedMassKg * 0.65) / 24_000) * 1.5
     );
 
     ocean.follow(shipSim.x, shipSim.z);
@@ -150,51 +203,149 @@ const engine = new Engine(app, {
       shipBuoyancy.roll + shipSim.turnHeel + playerCombat.recoilRollOffset
     );
     ship.setDamageVisuals(playerCombat.sailHp / spec.maxSailHp, playerCombat.sinkProgress);
+    ship.setDeckChestCount(playerCargo.carriedChests);
+
+    // Drop carried cargo into sea when player sinks & respawn at open water after sink animation
+    if (playerCombat.sunk && !playerCargoDroppedOnSink) {
+      playerCargoDroppedOnSink = true;
+      dropPlayerCargoOnSink(playerCargo, floatingChests, shipSim.x, shipSim.z);
+    }
+    if (playerCombat.sunk && playerCombat.sinkProgress >= 1) {
+      playerRespawnTimer += dt;
+      if (playerRespawnTimer >= 5.0) {
+        shipSim.x = 0;
+        shipSim.z = 0;
+        shipSim.vx = 0;
+        shipSim.vz = 0;
+        shipSim.angularVel = 0;
+        resetPlayerAtSafeWater();
+      }
+    }
+
+    // Advance floating chest despawn timers
+    stepFloatingChests(floatingChests, dt);
 
     // 4. Visual feedback on ship rig (rudder swing + sail furled/battle/full)
     ship.rudderPivot.rotation.y = shipSim.rudderAngle * 0.55;
     const targetSailScaleY = shipSim.sailLevel === 0 ? 0.15 : shipSim.sailLevel === 0.5 ? 0.65 : 1.0;
     ship.sailRig.scale.y += (targetSailScaleY - ship.sailRig.scale.y) * (1 - Math.exp(-8 * dt));
 
-    // 5. Practice Target Ship + Ramming + Swept Projectile Simulation
-    const targetSpec = SHIP_SPECS[targetSim.shipClass];
-    stepShipPhysics(
-      targetSim,
-      { steer: 0 },
-      wind,
-      dt,
-      targetCombat.floodWaterKg,
-      targetCombat.sailHp / targetSpec.maxSailHp,
-      world
-    );
-    stepShipBuoyancy(
-      targetBuoyancy,
-      targetSim,
-      targetSpec,
-      wind,
-      envSim.simTime,
-      oceanSim.waveScale,
-      dt,
-      oceanSim.waves,
-      (targetCombat.floodWaterKg / 24_000) * 1.6
-    );
-    targetView.root.position.set(targetSim.x, targetBuoyancy.y, targetSim.z);
-    targetView.root.rotation.set(
-      targetBuoyancy.pitch,
-      targetSim.yaw,
-      targetBuoyancy.roll + targetSim.turnHeel + targetCombat.recoilRollOffset
-    );
-    targetView.setDamageVisuals(targetCombat.sailHp / targetSpec.maxSailHp, targetCombat.sinkProgress);
+    // 5. Convoy Threat Sharing + AI Fleet FSM + Physics + Loot Drops + Ramming + Swept Ballistics
+    for (const convoy of convoys.values()) {
+      updateConvoySharedThreats(convoy, aiAgents, shipSim, playerCombat, dt);
+    }
 
     combatTargets[0].y = shipBuoyancy.y;
-    combatTargets[1].y = targetBuoyancy.y;
-    const ramSpeed = resolveShipRamming(combatTargets[0], combatTargets[1]);
-    if (ramSpeed > 3.5) {
-      cameraDirector.addTrauma(Math.min(0.9, 0.45 + ramSpeed * 0.04));
-      engine.triggerHitStop(0.07, 0.2);
-      audio.playWoodHit(engine.camera, (shipSim.x + targetSim.x) * 0.5, shipBuoyancy.y + 1.5, (shipSim.z + targetSim.z) * 0.5);
+    for (let i = 0; i < aiFleet.length; i++) {
+      const entry = aiFleet[i];
+      const ai = entry.agent;
+      const aiSpec = SHIP_SPECS[ai.sim.shipClass];
+      const convoy = ai.convoyId ? convoys.get(ai.convoyId) : undefined;
+      const leader = ai.leaderId ? agentById.get(ai.leaderId) : undefined;
+
+      const prevHull = ai.combat.hullHp;
+      const aiInput = stepAIShip(
+        ai,
+        shipSim,
+        playerCombat,
+        shipBuoyancy.y,
+        entry.buoyancy.y,
+        entry.buoyancy.roll,
+        wind,
+        world,
+        projectilePool,
+        dt,
+        combatEvents,
+        { convoy, leader }
+      );
+      if (ai.combat.hullHp < prevHull) ai.alertTimer = 20;
+
+      stepShipPhysics(
+        ai.sim,
+        aiInput,
+        wind,
+        dt,
+        ai.combat.floodWaterKg,
+        ai.combat.sailHp / aiSpec.maxSailHp,
+        world
+      );
+      stepShipBuoyancy(
+        entry.buoyancy,
+        ai.sim,
+        aiSpec,
+        wind,
+        envSim.simTime,
+        oceanSim.waveScale,
+        dt,
+        oceanSim.waves,
+        (ai.combat.floodWaterKg / 24_000) * 1.6
+      );
+      entry.view.root.position.set(ai.sim.x, entry.buoyancy.y, ai.sim.z);
+      entry.view.root.rotation.set(
+        entry.buoyancy.pitch,
+        ai.sim.yaw,
+        entry.buoyancy.roll + ai.sim.turnHeel + ai.combat.recoilRollOffset
+      );
+      entry.view.setDamageVisuals(ai.combat.sailHp / aiSpec.maxSailHp, ai.combat.sinkProgress);
+      combatTargets[i + 1].y = entry.buoyancy.y;
+
+      if (ai.combat.sunk && !entry.lootSpawned) {
+        entry.lootSpawned = true;
+        spawnLootFromShip(
+          floatingChests,
+          ai.sim.x,
+          ai.sim.z,
+          entry.lootCount,
+          entry.lootGold,
+          entry.lootProfile
+        );
+        cameraDirector.addTrauma(0.55);
+        engine.triggerHitStop(0.08, 0.2);
+      } else if (ai.combat.sunk && ai.combat.sinkProgress >= 1) {
+        entry.respawnTimer += dt;
+        if (entry.respawnTimer >= 14) {
+          entry.respawnTimer = 0;
+          entry.lootSpawned = false;
+          ai.sim.x = entry.spawnX;
+          ai.sim.z = entry.spawnZ;
+          ai.sim.vx = 0;
+          ai.sim.vz = 0;
+          ai.sim.angularVel = 0;
+          ai.combat.hullHp = aiSpec.maxHullHp;
+          ai.combat.sailHp = aiSpec.maxSailHp;
+          ai.combat.floodWaterKg = 0;
+          ai.combat.leakRateKgPerSec = 0;
+          ai.combat.sunk = false;
+          ai.combat.sinkProgress = 0;
+          ai.alertTimer = 0;
+          ai.detourWaypoint = null;
+        }
+      }
     }
+
+    for (let i = 0; i < combatTargets.length; i++) {
+      for (let j = i + 1; j < combatTargets.length; j++) {
+        const ramSpeed = resolveShipRamming(combatTargets[i], combatTargets[j]);
+        if (ramSpeed > 3.5 && (i === 0 || j === 0)) {
+          cameraDirector.addTrauma(Math.min(0.9, 0.45 + ramSpeed * 0.04));
+          engine.triggerHitStop(0.07, 0.2);
+          audio.playWoodHit(
+            engine.camera,
+            (combatTargets[i].ship.x + combatTargets[j].ship.x) * 0.5,
+            shipBuoyancy.y + 1.5,
+            (combatTargets[i].ship.z + combatTargets[j].ship.z) * 0.5
+          );
+        }
+      }
+    }
+
+    const prevHulls = aiFleet.map((e) => e.agent.combat.hullHp);
     stepCombatSimulation(projectilePool, combatTargets, dt, combatEvents);
+    for (let i = 0; i < aiFleet.length; i++) {
+      if (aiFleet[i].agent.combat.hullHp < prevHulls[i]) {
+        aiFleet[i].agent.alertTimer = 20;
+      }
+    }
 
     const pose = shipBuoyancy.pose;
     buoyancyGroup.visible = debugOverlay.state.showBuoyancySpheres;
@@ -279,6 +430,8 @@ const engine = new Engine(app, {
       engine.camera
     );
 
+    lootView.update(floatingChests, envSim.simTime, oceanSim.waveScale, oceanSim.waves);
+
     ballisticsPool.updateAimArc(
       cameraDirector.mode !== 'CUTSCENE' && !playerCombat.sunk,
       shipSim.x,
@@ -344,30 +497,120 @@ engine.renderer.domElement.addEventListener('mousedown', (e) => {
 });
 
 const playerCombat = createShipCombatState('player', shipSim.shipClass);
+const lootView = new LootView();
+engine.scene.add(lootView.mesh);
 
-// Practice Target Brigantine to test Roundshot leaks, Chainshot sails, Grapeshot & Ramming!                                                                            
-const targetView = new ShipView();
-targetView.root.rotation.order = 'YXZ';
-engine.scene.add(targetView.root);
-const targetSim = createShipSimState('brigantine');
-targetSim.x = -50;
-targetSim.z = -85;
-targetSim.yaw = Math.PI * 0.3;
-targetSim.sailLevel = 0;
-const targetCombat = createShipCombatState('target-brig', 'brigantine');
-const targetBuoyancy = createShipBuoyancyState();
+interface FleetEntry {
+  agent: AIShipAgent;
+  view: ShipView;
+  buoyancy: ReturnType<typeof createShipBuoyancyState>;
+  lootSpawned: boolean;
+  respawnTimer: number;
+  lootCount: number;
+  lootGold: number;
+  lootProfile: LootDropProfile;
+  spawnX: number;
+  spawnZ: number;
+}
 
-const combatTargets: CombatTarget[] = [
-  { ship: shipSim, combat: playerCombat, y: 0 },
-  { ship: targetSim, combat: targetCombat, y: 0 },
-];
+const aiFleet: FleetEntry[] = [];
+const aiAgents: AIShipAgent[] = [];
+const agentById = new Map<string, AIShipAgent>();
+const convoys = new Map<string, ConvoyState>();
+const combatTargets: CombatTarget[] = [{ ship: shipSim, combat: playerCombat, y: 0 }];
+
+const MERCHANT_LOOT: LootDropProfile = { common: 0.5, rare: 0.38, epic: 0.1, legendary: 0.02 };
+const ESCORT_LOOT: LootDropProfile = { common: 0.35, rare: 0.45, epic: 0.18, legendary: 0.02 };
+const HUNTER_LOOT: LootDropProfile = { common: 0.2, rare: 0.45, epic: 0.28, legendary: 0.07 };
+const GALLEON_LOOT: LootDropProfile = { common: 0.1, rare: 0.3, epic: 0.4, legendary: 0.2 };
+
+function spawnAIShip(
+  id: string,
+  role: AIRole,
+  shipClass: ShipClassId,
+  x: number,
+  z: number,
+  yaw: number,
+  sailColorHex: number,
+  startIslandIdx: number,
+  lootCount: number,
+  lootGold: number,
+  lootProfile: LootDropProfile,
+  convoyId?: string,
+  leaderId?: string,
+  formationOffset?: FormationOffset
+): void {
+  const view = new ShipView();
+  view.root.rotation.order = 'YXZ';
+  view.setFactionSailColor(sailColorHex);
+  engine.scene.add(view.root);
+
+  const sim = createShipSimState(shipClass);
+  sim.x = x;
+  sim.z = z;
+  sim.yaw = yaw;
+
+  const combat = createShipCombatState(id, shipClass);
+  const agent = createAIShipAgent({
+    id,
+    role,
+    sim,
+    combat,
+    waypoints: buildPatrolRoute(world, startIslandIdx),
+    convoyId,
+    leaderId,
+    formationOffset,
+  });
+
+  aiFleet.push({
+    agent,
+    view,
+    buoyancy: createShipBuoyancyState(),
+    lootSpawned: false,
+    respawnTimer: 0,
+    lootCount,
+    lootGold,
+    lootProfile,
+    spawnX: x,
+    spawnZ: z,
+  });
+  aiAgents.push(agent);
+  agentById.set(id, agent);
+  combatTargets.push({ ship: sim, combat, y: 0 });
+}
+
+// Convoy 1: Merchant Brigantine + Sloop Escort
+convoys.set('convoy-1', createConvoyState('convoy-1', 'merchant-1', ['escort-1']));
+spawnAIShip('merchant-1', 'merchant', 'brigantine', -60, -95, Math.PI * 0.25, 0xffe8a3, 1, 4, 150, MERCHANT_LOOT, 'convoy-1');
+spawnAIShip('escort-1', 'escort', 'sloop', -95, -115, Math.PI * 0.25, 0x8ec5ff, 1, 2, 120, ESCORT_LOOT, 'convoy-1', 'merchant-1', { right: -36, back: 24 });
+
+// Convoy 2: Treasure Galleon + Brigantine Escort
+convoys.set('convoy-2', createConvoyState('convoy-2', 'galleon-1', ['escort-2']));
+spawnAIShip('galleon-1', 'merchant', 'galleon', 280, -320, Math.PI * 0.8, 0xffd166, 4, 6, 250, GALLEON_LOOT, 'convoy-2');
+spawnAIShip('escort-2', 'escort', 'brigantine', 245, -295, Math.PI * 0.8, 0x8ec5ff, 4, 3, 160, ESCORT_LOOT, 'convoy-2', 'galleon-1', { right: 44, back: 30 });
+
+// Independent Pirate Hunter
+spawnAIShip('hunter-1', 'hunter', 'brigantine', 155, 125, -Math.PI * 0.6, 0x4a202a, 3, 3, 200, HUNTER_LOOT);
 
 engine.scene.add(ship.root)
 engine.scene.add(buoyancyGroup)
 
-debugOverlay = new DebugOverlay(engine, ship, shipSim, wind, skyWeather, ocean, {
-  player: playerCombat,
-  target: targetCombat,
-  pool: projectilePool,
-}, audio)
+debugOverlay = new DebugOverlay(
+  engine,
+  ship,
+  shipSim,
+  wind,
+  skyWeather,
+  ocean,
+  {
+    player: playerCombat,
+    target: aiFleet[0].agent.combat,
+    pool: projectilePool,
+  },
+  audio,
+  {
+    cargo: playerCargo,
+    fleet: aiAgents,
+  }
+)
 engine.start()

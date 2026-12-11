@@ -3,17 +3,22 @@ import Stats from "stats.js";
 import type { Engine } from "./Engine";
 import type { ShipView } from "../world/ShipView";
 import type { ShipSimState } from "../sim/entities/ShipPhysics";
+import { SHIP_SPECS, type ShipClassId } from "../sim/constants/ShipSpecs";
 import { setWindAngle, type WindState } from "../sim/math/WindSystem";
 import type { SkyWeatherSystem } from "../world/SkyWeatherSystem";
 import type { OceanMesh } from "../world/OceanMesh";
 import type { EnvironmentQualityLevel } from "../world/environment/QualitySettings";
 import type { ProjectilePool, ShipCombatState } from "../sim/combat/CombatSystem";
 import type { AudioSystem } from "./AudioSystem";
+import type { PlayerCargoState } from "../sim/entities/LootSystem";
+import type { AIShipAgent } from "../sim/ai/AIShipController";
 
 export interface DebugOverlayState {
     showAxes: boolean;
     overrideWaveScale: boolean;
     waveScale: number;
+    overrideWindStrength: boolean;
+    windStrength: number;
     oceanWireframe: boolean;
     showBuoyancySpheres: boolean;
     quality: EnvironmentQualityLevel;
@@ -26,6 +31,8 @@ export class DebugOverlay {
         showAxes: true,
         overrideWaveScale: false,
         waveScale: 0.45,
+        overrideWindStrength: false,
+        windStrength: 1.0,
         oceanWireframe: false,
         showBuoyancySpheres: true,
         quality: "Medium",
@@ -39,7 +46,8 @@ export class DebugOverlay {
         skyWeather: SkyWeatherSystem,
         ocean?: OceanMesh,
         combatDebug?: { player: ShipCombatState; target: ShipCombatState; pool: ProjectilePool },
-        audio?: AudioSystem
+        audio?: AudioSystem,
+        lootFleetDebug?: { cargo: PlayerCargoState; fleet: readonly AIShipAgent[] }
     ) {
         this.stats = new Stats();
         this.stats.showPanel(0);
@@ -70,7 +78,27 @@ export class DebugOverlay {
         oceanFolder.add(this.state, "showBuoyancySpheres").name("Debug Gizmos (F3)").listen();
 
         const navalFolder = this.gui.addFolder("Naval Physics");
-        navalFolder.add(shipSim, "shipClass", ["sloop", "brigantine", "galleon"]).name("Ship Class");
+        let prevShipClass: ShipClassId = shipSim.shipClass;
+        navalFolder
+            .add(shipSim, "shipClass", ["sloop", "brigantine", "galleon"])
+            .name("Ship Class")
+            .onChange((nextClass: ShipClassId) => {
+                if (combatDebug) {
+                    const prevSpec = SHIP_SPECS[prevShipClass];
+                    const nextSpec = SHIP_SPECS[nextClass];
+                    const hullRatio = prevSpec.maxHullHp > 0
+                        ? Math.max(0, Math.min(1, combatDebug.player.hullHp / prevSpec.maxHullHp))
+                        : 1;
+                    const sailRatio = prevSpec.maxSailHp > 0
+                        ? Math.max(0, Math.min(1, combatDebug.player.sailHp / prevSpec.maxSailHp))
+                        : 1;
+                    combatDebug.player.hullHp = combatDebug.player.sunk
+                        ? 0
+                        : Math.round(hullRatio * nextSpec.maxHullHp);
+                    combatDebug.player.sailHp = Math.round(sailRatio * nextSpec.maxSailHp);
+                }
+                prevShipClass = nextClass;
+            });
         navalFolder.add(shipSim, "sailLevel").name("Sail (0 / 0.5 / 1)").listen();
         navalFolder.add(shipSim, "forwardSpeed").name("Speed (m/s)").listen();
         navalFolder.add(shipSim, "pointOfSailFactor").name("Wind Eff.").listen();
@@ -96,11 +124,13 @@ export class DebugOverlay {
             .add(windProxy, "angleDeg", -180, 180, 5)
             .name("Wind Angle (°)")
             .onChange((deg: number) => setWindAngle(wind, (deg * Math.PI) / 180));
-        navalFolder.add(wind, "strength", 0.2, 2.0, 0.05).name("Wind Strength");
+        navalFolder.add(this.state, "overrideWindStrength").name("Override Wind");
+        navalFolder.add(this.state, "windStrength", 0.2, 2.0, 0.05).name("Manual Wind Strength");
+        navalFolder.add(wind, "strength").name("Wind Strength").listen();
 
         if (combatDebug) {
             const combatFolder = this.gui.addFolder("Combat & Pool");
-            combatFolder.add(combatDebug.player, "selectedAmmo").name("Ammo (1/2/3)").listen();
+            combatFolder.add(combatDebug.player, "selectedAmmo", ["roundshot", "chainshot", "grapeshot"]).name("Ammo (1/2/3)").listen();
             combatFolder.add(combatDebug.player, "hullHp").name("Player Hull HP").listen();
             combatFolder.add(combatDebug.player, "sailHp").name("Player Sail HP").listen();
             combatFolder.add(combatDebug.player, "floodWaterKg").name("Player Flood (kg)").listen();
@@ -121,6 +151,19 @@ export class DebugOverlay {
             audioFolder.add(audio.volumes, "weather", 0, 1, 0.05).name("Weather").onChange(sync);
             audioFolder.add(audio.volumes, "sfx", 0, 1, 0.05).name("Cannons & SFX").onChange(sync);
             audioFolder.add(audio.volumes, "music", 0, 1, 0.05).name("Music").onChange(sync);
+        }
+
+        if (lootFleetDebug) {
+            const lootFolder = this.gui.addFolder("Plunder & Fleet");
+            lootFolder.add(lootFleetDebug.cargo, "carriedChests").name("Deck Chests").listen();
+            lootFolder.add(lootFleetDebug.cargo, "carriedMassKg").name("Cargo Mass (kg)").listen();
+            lootFolder.add(lootFleetDebug.cargo, "carriedGold").name("Carried Gold").listen();
+            lootFolder.add(lootFleetDebug.cargo, "bankedGold").name("Banked Gold").listen();
+            lootFolder.add(lootFleetDebug.cargo, "lastActionMessage").name("Status").listen();
+            for (const ai of lootFleetDebug.fleet) {
+                lootFolder.add(ai, "state").name(`${ai.id} State`).listen();
+                lootFolder.add(ai.combat, "hullHp").name(`${ai.id} HP`).listen();
+            }
         }
 
         window.addEventListener("keydown", this.handleKeyDown);
