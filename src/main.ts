@@ -51,6 +51,10 @@ import {
 } from './sim/ai/AIShipController'
 import { LootView } from './world/LootView'
 import type { ShipClassId } from './sim/constants/ShipSpecs'
+import { mountGameUI } from './ui/mountUI'
+import { gameBus, type MinimapBlip } from './engine/EventBus';
+import { SHIP_PRICES, UPGRADE_TIERS, useGameStore } from './store/useGameStore';
+import { SHIP_CARGO_CAPACITY } from './sim/entities/LootSystem';
 
 const app = document.getElementById("app")
 if (!app) throw new Error("Missing #app container")
@@ -84,6 +88,7 @@ let aimedBroadside: Broadside = 1;
 let prevLightningFlash = 0;
 let playerCargoDroppedOnSink = false;
 let playerRespawnTimer = 0;
+let hudTimer = 0;
 
 function firePlayerBroadside(side: Broadside): void {
   const fired = fireBroadside(
@@ -123,7 +128,8 @@ input.onPress('KeyR', () => triggerEmergencyRepair(shipSim, playerCombat));
 
 function resetPlayerAtSafeWater(): void {
   const spec = SHIP_SPECS[shipSim.shipClass];
-  playerCombat.hullHp = spec.maxHullHp;
+  const hullMul = [1, 1.25, 1.55][useGameStore.getState().profile.upgrades.hull] ?? 1;
+  playerCombat.hullHp = Math.round(spec.maxHullHp * hullMul);
   playerCombat.sailHp = spec.maxSailHp;
   playerCombat.leakRateKgPerSec = 0;
   playerCombat.floodWaterKg = 0;
@@ -137,7 +143,13 @@ function resetPlayerAtSafeWater(): void {
 input.onPress('KeyF', () => {
   const port = ArchipelagoView.findPortAt(world, shipSim.x, shipSim.z);
   if (port) {
-    extractAtPort(playerCargo, port.name);
+    const banked = extractAtPort(playerCargo, port.name);
+    if (banked > 0) {
+      useGameStore.getState().updateProfile((p) => ({
+        ...p,
+        bankedGold: playerCargo.bankedGold,
+      }));
+    }
     resetPlayerAtSafeWater();
   } else if (!playerCombat.sunk) {
     tryHarpoonChests(playerCargo, floatingChests, shipSim.x, shipSim.z, shipSim.shipClass);
@@ -446,6 +458,60 @@ const engine = new Engine(app, {
       aimedBroadside
     );
     ballisticsPool.updateVisuals(projectilePool, frameDt);
+
+    hudTimer += frameDt;
+    if (hudTimer >= 1 / 15) {
+      hudTimer = 0;
+      const spec = SHIP_SPECS[shipSim.shipClass];
+      const hullMul = [1, 1.25, 1.55][useGameStore.getState().profile.upgrades.hull] ?? 1;
+      const nearPort = ArchipelagoView.findPortAt(world, shipSim.x, shipSim.z);
+
+      const blips: MinimapBlip[] = [];
+      for (const isl of world.islands) {
+        blips.push({ x: isl.x, z: isl.z, kind: 'island', radius: isl.radius, name: isl.name });
+        if (isl.hasPort) blips.push({ x: isl.portX, z: isl.portZ, kind: 'port', name: isl.name });
+      }
+      for (const ai of aiAgents) {
+        if (!ai.combat.sunk) blips.push({ x: ai.sim.x, z: ai.sim.z, kind: ai.role });
+      }
+      for (const c of floatingChests) {
+        if (!c.collected) blips.push({ x: c.x, z: c.z, kind: 'chest' });
+      }
+
+      gameBus.emit('hud:snapshot', {
+        hullHp: playerCombat.hullHp,
+        maxHullHp: Math.round(spec.maxHullHp * hullMul),
+        sailHp: playerCombat.sailHp,
+        maxSailHp: spec.maxSailHp,
+        floodKg: playerCombat.floodWaterKg,
+        timber: playerCombat.timber,
+        speedMs: Math.abs(shipSim.forwardSpeed),
+        sailLevel: shipSim.sailLevel,
+        anchorDropped: shipSim.anchorDropped,
+        anchorRaising: shipSim.anchorRaising,
+        selectedAmmo: playerCombat.selectedAmmo,
+        portCooldown: playerCombat.portCooldown,
+        starboardCooldown: playerCombat.starboardCooldown,
+        shipClass: shipSim.shipClass,
+        shipX: shipSim.x,
+        shipZ: shipSim.z,
+        shipYaw: shipSim.yaw,
+        windAngleRad: wind.angleRad,
+        windStrength: wind.strength,
+        pointOfSailFactor: shipSim.pointOfSailFactor,
+        waterDepth: shipSim.waterDepth,
+        carriedChests: playerCargo.carriedChests,
+        maxCargo: SHIP_CARGO_CAPACITY[shipSim.shipClass],
+        carriedGold: playerCargo.carriedGold,
+        bankedGold: playerCargo.bankedGold,
+        nearPortName: nearPort ? nearPort.name : null,
+        statusMessage: playerCargo.lastActionMessage,
+        weather: envSim.weather,
+        timeOfDay: envSim.timeOfDay,
+        cameraPreset: cameraDirector.preset,
+        blips,
+      });
+    }
   },
   onAfterFrame: () => debugOverlay.stats.end()
 })
@@ -491,12 +557,22 @@ const combatEvents: CombatEventCallbacks = {
 };
 
 engine.renderer.domElement.addEventListener('mousedown', (e) => {
-  if (e.button === 0 && cameraDirector.mode !== 'CUTSCENE') {
+  if (e.button === 0 && cameraDirector.mode !== 'CUTSCENE' && !useGameStore.getState().drydockOpen) {
     firePlayerBroadside(aimedBroadside);
   }
 });
 
 const playerCombat = createShipCombatState('player', shipSim.shipClass);
+function applySavedUpgradesToPlayer(): void {
+  const prof = useGameStore.getState().profile;
+  shipSim.shipClass = prof.shipClass;
+  const spec = SHIP_SPECS[prof.shipClass];
+  const hullMul = [1, 1.25, 1.55][prof.upgrades.hull] ?? 1;
+  playerCombat.hullHp = Math.round(spec.maxHullHp * hullMul);
+  playerCombat.sailHp = spec.maxSailHp;
+  playerCargo.bankedGold = prof.bankedGold;
+}
+applySavedUpgradesToPlayer();
 const lootView = new LootView();
 engine.scene.add(lootView.mesh);
 
@@ -613,4 +689,65 @@ debugOverlay = new DebugOverlay(
     fleet: aiAgents,
   }
 )
+input.onPress('KeyB', () => {
+  const next = !useGameStore.getState().drydockOpen;
+  gameBus.emit('ui:toggleDrydock', next);
+});
+
+gameBus.on('ui:toggleDrydock', (open) => {
+  cameraDirector.setDrydockMode(open);
+});
+
+gameBus.on('ui:setAmmo', (ammo) => {
+  playerCombat.selectedAmmo = ammo;
+});
+
+gameBus.on('ui:toggleCamera', () => {
+  cameraDirector.togglePreset();
+});
+
+gameBus.on('ui:repairInPort', () => {
+  const banked = extractAtPort(playerCargo, 'Port Haven');
+  if (banked > 0) {
+    useGameStore.getState().updateProfile((p) => ({
+      ...p,
+      bankedGold: playerCargo.bankedGold,
+    }));
+  }
+  resetPlayerAtSafeWater();
+  applySavedUpgradesToPlayer();
+});
+
+gameBus.on('ui:selectShip', (shipId) => {
+  const store = useGameStore.getState();
+  const prof = store.profile;
+  const owned = prof.unlockedShips.includes(shipId);
+  const price = SHIP_PRICES[shipId];
+  if (!owned && prof.bankedGold < price) return;
+
+  store.updateProfile((p) => ({
+    ...p,
+    bankedGold: owned ? p.bankedGold : p.bankedGold - price,
+    shipClass: shipId,
+    unlockedShips: owned ? p.unlockedShips : [...p.unlockedShips, shipId],
+  }));
+  applySavedUpgradesToPlayer();
+});
+
+gameBus.on('ui:buyUpgrade', (cat) => {
+  const store = useGameStore.getState();
+  const prof = store.profile;
+  const tier = prof.upgrades[cat];
+  const next = UPGRADE_TIERS[cat][tier + 1];
+  if (!next || prof.bankedGold < next.cost) return;
+
+  store.updateProfile((p) => ({
+    ...p,
+    bankedGold: p.bankedGold - next.cost,
+    upgrades: { ...p.upgrades, [cat]: tier + 1 },
+  }));
+  applySavedUpgradesToPlayer();
+});
+
 engine.start()
+mountGameUI()

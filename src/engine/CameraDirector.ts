@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { getWaveHeightAt, type WaveDefinition } from '../sim/math/WaveSystem';
 
 export type CameraPreset = 'TACTICAL' | 'HULL';
-export type CameraMode = CameraPreset | 'CUTSCENE';
+export type CameraMode = CameraPreset | 'CUTSCENE' | 'DRYDOCK'
 
 interface PresetSpec {
     distance: number;
@@ -37,6 +37,8 @@ export class CameraDirector {
     private currentPitch = PRESETS.TACTICAL.pitch;
     private currentLookAhead = PRESETS.TACTICAL.lookAhead;
     private currentLookHeight = PRESETS.TACTICAL.lookHeight;
+
+    private drydockAngle = 0;
 
     private readonly camera: THREE.PerspectiveCamera;
     private readonly domElement: HTMLElement;
@@ -164,7 +166,25 @@ export class CameraDirector {
                 this.orbitPitchOffset = 0;
                 this.onCutsceneToggle?.(false);
             }
-        } else {
+        } else if (this.mode === 'DRYDOCK') {
+            this.drydockAngle += dt * 0.28;
+            const dist = 26;
+            const pitch = 0.34;
+            const horiz = Math.cos(pitch) * dist;
+            this.desiredPos.set(
+                shipX + Math.sin(shipYaw + this.drydockAngle) * horiz,
+                shipY + Math.sin(pitch) * dist,
+                shipZ + Math.cos(shipYaw + this.drydockAngle) * horiz
+            );
+            // Offset target slightly right so ship sits cleanly left of the Drydock panel
+            const rightX = Math.cos(shipYaw + this.drydockAngle);
+            const rightZ = -Math.sin(shipYaw + this.drydockAngle);
+            this.desiredTarget.set(shipX + rightX * 3.5, shipY + 2.8, shipZ + rightZ * 3.5);
+            const damp = 1 - Math.exp(-6 * dt);
+            this.smoothedPos.lerp(this.desiredPos, damp);
+            this.smoothedTarget.lerp(this.desiredTarget, damp);
+        }
+        else {
             const spec = PRESETS[this.preset];
             const blend = 1 - Math.exp(-6.5 * dt);
 
@@ -239,6 +259,15 @@ export class CameraDirector {
     private readonly handleContextMenu = (e: MouseEvent): void => {
         e.preventDefault();
     };
+
+    public setDrydockMode(active: boolean): void {
+        if (active) {
+            this.drydockAngle = 0.6;
+            this.mode = 'DRYDOCK';
+        } else if (this.mode === 'DRYDOCK') {
+            this.mode = this.preset;
+        }
+    }
 
     public dispose(): void {
         this.domElement.removeEventListener('mousedown', this.handleMouseDown);

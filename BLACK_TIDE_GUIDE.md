@@ -313,7 +313,7 @@ Black-Tide/
   - *Tips:* AI captains feel amazingly smart just by following one naval rule: *"Try to keep `60°–110°` off the player's bow (crossing the T / broadside angle) while avoiding reefs (`getDepthAt` look-ahead ray probes)."*
   - *Build:* `AIShipController.ts` + Merchant Convoys, Navy Escorts, Pirate Hunters, Loot Chests, and Port Banking loop.
 
-- [ ] **Lesson 10 — React + Tailwind + Zustand UI, Live 3D Drydock & Save System**
+- [x] **Lesson 10 — React + Tailwind + Zustand UI, Live 3D Drydock & Save System**
   - *Learn:* Bridging Engine ↔ React cleanly via `EventBus` → `Zustand` (throttled HUD snapshots at `15–20Hz` so React never chokes 60fps WebGL), Wind Compass, Tactical Sea Chart Minimap, Drydock 3D customization (with Cutscene Orbit camera), and `localStorage`/IndexedDB save persistence.
   - *Tips:* Never push `60Hz` raw numbers straight into React `useState`. Emit a lightweight `hud:snapshot` from the engine every `50–100ms` (or only when values meaningfully change) and keep pointer/keyboard focus cleanly managed when modals open.
   - *Build:* Full React HUD (Compass, Sail/Anchor/Ammo, Minimap), Port Tavern Contracts, and live 3D Drydock Ship Builder.
