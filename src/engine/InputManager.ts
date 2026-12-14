@@ -22,10 +22,16 @@ export class InputManager {
 
     private readonly handleKeyDown = (e: KeyboardEvent):void =>{
         const target = e.target as HTMLElement | null
-        if(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")){
+        if (
+            target &&
+            (target.tagName === "INPUT" ||
+             target.tagName === "TEXTAREA" ||
+             target.tagName === "SELECT" ||
+             target.isContentEditable)
+        ) {
             return
         }
-        if(e.code === "Space"){
+        if(e.code === "Space" && !(target && target.tagName === "BUTTON")){
             e.preventDefault()
         }
         this.heldKeys.add(e.code)

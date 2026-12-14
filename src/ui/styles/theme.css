@@ -1,0 +1,357 @@
+:root {
+  --bt-bg-primary: #101B24;
+  --bt-bg-secondary: #26343A;
+  --bt-bg-panel: #172832;
+  --bt-wood-dark: #1E150F;
+  --bt-wood-mid: #2F2117;
+  --bt-mahogany: #362216;
+  --bt-gold: #A77B3C;
+  --bt-gold-bright: #D8A95A;
+  --bt-parchment: #D8C49B;
+  --bt-parchment-light: #E6D6B5;
+  --bt-parchment-ink: #2B1D10;
+  --bt-parchment-muted: #5C4630;
+  --bt-sea-green: #557B72;
+  --bt-critical: #913F38;
+  --bt-critical-bright: #C7564C;
+  --bt-text-primary: #E5D8BD;
+  --bt-text-secondary: #AEBBC0;
+  --bt-border-brass: rgba(167, 123, 60, 0.72);
+  --bt-shadow-heavy: 0 14px 34px rgba(4, 8, 13, 0.78);
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+}
+
+html,
+body,
+#game-container,
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+  background: var(--bt-bg-primary);
+  color: var(--bt-text-primary);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+#ui-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+canvas {
+  display: block;
+}
+
+.font-pirate {
+  font-family: 'Cinzel', Georgia, serif;
+}
+
+/* =========================================================
+   PHYSICAL MATERIALS (WebP Textures + Carved Silhouettes)
+   ========================================================= */
+
+.bt-wood-oak {
+  background-color: var(--bt-wood-dark);
+  background-image:
+    linear-gradient(180deg, rgba(255, 224, 175, 0.06) 0%, rgba(0, 0, 0, 0.35) 100%),
+    url('/assets/textures/wood_oak.webp');
+  background-size: auto, 256px 256px;
+  border: 2px solid #4A3524;
+  box-shadow:
+    inset 0 1px 0 rgba(216, 196, 155, 0.14),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.65),
+    var(--bt-shadow-heavy);
+}
+
+.bt-wood-table {
+  background-color: var(--bt-mahogany);
+  background-image:
+    radial-gradient(ellipse at 50% 42%, rgba(216, 169, 90, 0.14) 0%, rgba(10, 14, 18, 0.58) 80%),
+    url('/assets/textures/wood_mahogany.webp');
+  background-size: cover, 256px 256px;
+  border: 3px solid #4E3320;
+  box-shadow:
+    inset 0 0 36px rgba(0, 0, 0, 0.72),
+    var(--bt-shadow-heavy);
+}
+
+.bt-parchment-sheet {
+  background-color: var(--bt-parchment);
+  background-image:
+    radial-gradient(ellipse at 50% 50%, rgba(255, 248, 225, 0.25) 0%, rgba(120, 86, 44, 0.22) 100%),
+    url('/assets/textures/parchment_aged.webp');
+  background-size: cover, 384px 384px;
+  color: var(--bt-parchment-ink);
+  border: 1px solid #8A6430;
+  box-shadow:
+    inset 0 0 24px rgba(105, 70, 30, 0.28),
+    0 8px 22px rgba(4, 8, 13, 0.62);
+}
+
+.bt-parchment-torn {
+  clip-path: polygon(
+    0% 2%, 3% 0%, 14% 1.5%, 28% 0.2%, 44% 1.2%, 62% 0%, 78% 1.4%, 92% 0.3%, 100% 2%,
+    98.8% 24%, 100% 50%, 99% 78%, 100% 98%,
+    91% 99.6%, 76% 98.2%, 58% 99.8%, 40% 98.5%, 22% 99.7%, 8% 98.4%, 0% 99.5%,
+    1.1% 74%, 0% 46%, 1% 22%
+  );
+}
+
+.bt-brass-plate {
+  background-color: var(--bt-gold);
+  background-image:
+    linear-gradient(160deg, rgba(255, 238, 190, 0.26) 0%, rgba(45, 30, 10, 0.32) 100%),
+    url('/assets/textures/brass_patina.webp');
+  background-size: cover, 256px 256px;
+  color: #1B1208;
+  border: 2px solid #6E4E21;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 195, 0.48),
+    inset 0 -1px 2px rgba(40, 26, 8, 0.6),
+    0 5px 14px rgba(4, 8, 13, 0.55);
+}
+
+.bt-brass-bezel {
+  background-color: #8D652E;
+  background-image:
+    radial-gradient(circle at 35% 30%, rgba(255, 232, 175, 0.38) 0%, rgba(48, 32, 12, 0.55) 100%),
+    url('/assets/textures/brass_patina.webp');
+  background-size: cover, 256px 256px;
+  border: 2px solid #5B3E17;
+  border-radius: 9999px;
+  box-shadow:
+    inset 0 2px 3px rgba(255, 235, 180, 0.42),
+    inset 0 -3px 6px rgba(25, 16, 5, 0.72),
+    0 8px 20px rgba(4, 8, 13, 0.7);
+}
+
+/* Carved notched wooden plaque (never a plain rounded rectangle) */
+.bt-plank-carved {
+  clip-path: polygon(
+    10px 0%, calc(100% - 10px) 0%,
+    100% 8px, 100% calc(100% - 8px),
+    calc(100% - 10px) 100%, 10px 100%,
+    0% calc(100% - 8px), 0% 8px
+  );
+}
+
+/* Physical hanging wooden button on Captain's notice board */
+.bt-plank-btn {
+  background-color: #2B1E15;
+  background-image:
+    linear-gradient(180deg, rgba(225, 186, 128, 0.08) 0%, rgba(0, 0, 0, 0.38) 100%),
+    url('/assets/textures/wood_oak.webp');
+  background-size: auto, 256px 256px;
+  color: var(--bt-text-primary);
+  border: 1px solid #6E502B;
+  box-shadow:
+    inset 0 1px 0 rgba(216, 196, 155, 0.16),
+    0 4px 10px rgba(3, 6, 10, 0.6);
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.15s ease, filter 0.15s ease;
+}
+
+.bt-plank-btn:hover:not(:disabled) {
+  transform: translateX(4px);
+  border-color: var(--bt-gold-bright);
+  filter: brightness(1.12);
+}
+
+.bt-plank-btn:active:not(:disabled) {
+  transform: translateX(4px) translateY(1px);
+}
+
+.bt-plank-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.bt-brass-btn {
+  background-color: #A77B3C;
+  background-image:
+    linear-gradient(180deg, rgba(255, 240, 198, 0.34) 0%, rgba(65, 44, 15, 0.35) 100%),
+    url('/assets/textures/brass_patina.webp');
+  background-size: cover, 256px 256px;
+  color: #1A1107;
+  border: 1px solid #E3BE7B;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 215, 0.5),
+    0 4px 12px rgba(4, 8, 13, 0.55);
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.bt-brass-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.bt-brass-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.bt-brass-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.bt-iron-btn {
+  background: linear-gradient(180deg, #343C42 0%, #1C2328 100%);
+  color: var(--bt-text-primary);
+  border: 1px solid #636F78;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 3px 8px rgba(3, 6, 10, 0.55);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.bt-iron-btn:hover:not(:disabled) {
+  border-color: var(--bt-gold-bright);
+}
+
+.bt-iron-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Open leather-bound Captain's Logbook spine effect */
+.bt-logbook-spread {
+  background-color: var(--bt-parchment);
+  background-image:
+    linear-gradient(
+      90deg,
+      rgba(70, 44, 18, 0.25) 0%,
+      transparent 4%,
+      transparent 47.5%,
+      rgba(55, 34, 14, 0.42) 50%,
+      transparent 52.5%,
+      transparent 96%,
+      rgba(70, 44, 18, 0.25) 100%
+    ),
+    url('/assets/textures/parchment_aged.webp');
+  background-size: 100% 100%, 384px 384px;
+  color: var(--bt-parchment-ink);
+  border: 6px solid #2A190E;
+  box-shadow:
+    inset 0 0 28px rgba(80, 50, 20, 0.35),
+    0 16px 38px rgba(3, 6, 10, 0.85);
+}
+
+/* Twisted hemp rope border & divider */
+.bt-rope-divider {
+  height: 4px;
+  width: 100%;
+  border: none;
+  background: repeating-linear-gradient(
+    -55deg,
+    #9C733B 0px,
+    #9C733B 5px,
+    #583D1B 5px,
+    #583D1B 9px
+  );
+}
+
+.bt-rope-frame {
+  border: 3px dashed #8B6532;
+  outline: 1px solid #4A3316;
+}
+
+/* Wooden Market Chalkboard */
+.bt-market-board {
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(44, 58, 60, 0.92) 0%, rgba(20, 28, 32, 0.98) 100%);
+  border: 6px solid #3B2819;
+  box-shadow:
+    inset 0 0 26px rgba(0, 0, 0, 0.65),
+    0 8px 24px rgba(3, 6, 10, 0.72);
+}
+
+/* Cabin stern window vignette + timber perimeter beams */
+.bt-cabin-window {
+  background:
+    radial-gradient(ellipse at 60% 45%, transparent 38%, rgba(16, 11, 8, 0.78) 100%),
+    linear-gradient(90deg, rgba(16, 11, 8, 0.82) 0%, transparent 42%, rgba(16, 11, 8, 0.52) 100%);
+  box-shadow:
+    inset 0 18px 0 #1A110B,
+    inset 0 -22px 0 #1A110B,
+    inset 18px 0 0 #1A110B,
+    inset -18px 0 0 #1A110B;
+}
+
+/* GPU-only progress fills (zero width reflow) */
+.bt-gauge-track {
+  background: #10171D;
+  border: 1px solid #6E4E21;
+  height: 9px;
+  overflow: hidden;
+  position: relative;
+}
+
+.bt-gauge-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transition: transform 0.16s ease-out;
+  will-change: transform;
+}
+
+/* Notification transitions */
+.bt-dispatch {
+  transition: transform 0.22s ease-out, opacity 0.22s ease-out;
+  will-change: transform, opacity;
+}
+
+.bt-dispatch-hidden {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.bt-dispatch-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.bt-title-xl {
+  font-size: clamp(2.1rem, 3.8vw, 3.5rem);
+}
+
+/* Cutscene letterbox bars */
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 0;
+  background: #070C11;
+  z-index: 20;
+  pointer-events: none;
+  transition: height 0.55s ease;
+}
+
+body::before {
+  top: 0;
+}
+
+body::after {
+  bottom: 0;
+}
+
+body.cutscene-active::before,
+body.cutscene-active::after {
+  height: 10vh;
+}
+
+body.cutscene-active #game-hud {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}

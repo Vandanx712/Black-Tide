@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { getWaveHeightAt, type WaveDefinition } from '../sim/math/WaveSystem';
 
 export type CameraPreset = 'TACTICAL' | 'HULL';
-export type CameraMode = CameraPreset | 'CUTSCENE' | 'DRYDOCK'
+export type CameraMode = CameraPreset | 'CUTSCENE' | 'DRYDOCK' | 'LOBBY';
 
 interface PresetSpec {
     distance: number;
@@ -28,7 +28,7 @@ function easeInOutCubic(t: number): number {
 
 export class CameraDirector {
     public preset: CameraPreset = 'TACTICAL';
-    public mode: CameraMode = 'TACTICAL';
+    public mode: CameraMode = 'LOBBY';
 
     public orbitYawOffset = 0;
     public orbitPitchOffset = 0;
@@ -38,13 +38,22 @@ export class CameraDirector {
     private currentLookAhead = PRESETS.TACTICAL.lookAhead;
     private currentLookHeight = PRESETS.TACTICAL.lookHeight;
 
-    private drydockAngle = 0;
+    private drydockAngle = 0.7;
 
     private readonly camera: THREE.PerspectiveCamera;
     private readonly domElement: HTMLElement;
 
-    private readonly smoothedPos = new THREE.Vector3(0, 42, 42);
-    private readonly smoothedTarget = new THREE.Vector3(0, 2, 0);
+    // Start on the initial LOBBY 3/4 sea-level orbit so frame 1 renders the hero ship cleanly.
+    private readonly smoothedPos = new THREE.Vector3(
+        Math.sin(0.7) * Math.cos(0.25) * 32,
+        Math.sin(0.25) * 32,
+        Math.cos(0.7) * Math.cos(0.25) * 32
+    );
+    private readonly smoothedTarget = new THREE.Vector3(
+        -Math.cos(0.7) * 4.2,
+        2.8,
+        Math.sin(0.7) * 4.2
+    );
     private readonly desiredPos = new THREE.Vector3();
     private readonly desiredTarget = new THREE.Vector3();
 
@@ -166,20 +175,21 @@ export class CameraDirector {
                 this.orbitPitchOffset = 0;
                 this.onCutsceneToggle?.(false);
             }
-        } else if (this.mode === 'DRYDOCK') {
-            this.drydockAngle += dt * 0.28;
-            const dist = 26;
-            const pitch = 0.34;
+        } else if (this.mode === 'DRYDOCK' || this.mode === 'LOBBY') {
+            const isLobby = this.mode === 'LOBBY';
+            this.drydockAngle += dt * (isLobby ? 0.14 : 0.28);
+            const dist = isLobby ? 32 : 26;
+            const pitch = isLobby ? 0.25 : 0.34;
             const horiz = Math.cos(pitch) * dist;
             this.desiredPos.set(
                 shipX + Math.sin(shipYaw + this.drydockAngle) * horiz,
                 shipY + Math.sin(pitch) * dist,
                 shipZ + Math.cos(shipYaw + this.drydockAngle) * horiz
             );
-            // Offset target slightly right so ship sits cleanly left of the Drydock panel
             const rightX = Math.cos(shipYaw + this.drydockAngle);
             const rightZ = -Math.sin(shipYaw + this.drydockAngle);
-            this.desiredTarget.set(shipX + rightX * 3.5, shipY + 2.8, shipZ + rightZ * 3.5);
+            const sideShift = isLobby ? -4.2 : 0;
+            this.desiredTarget.set(shipX + rightX * sideShift, shipY + 2.8, shipZ + rightZ * sideShift);
             const damp = 1 - Math.exp(-6 * dt);
             this.smoothedPos.lerp(this.desiredPos, damp);
             this.smoothedTarget.lerp(this.desiredTarget, damp);
@@ -265,6 +275,15 @@ export class CameraDirector {
             this.drydockAngle = 0.6;
             this.mode = 'DRYDOCK';
         } else if (this.mode === 'DRYDOCK') {
+            this.mode = this.preset;
+        }
+    }
+
+    public setLobbyMode(active: boolean): void {
+        if (active) {
+            this.drydockAngle = 0.7;
+            this.mode = 'LOBBY';
+        } else if (this.mode === 'LOBBY') {
             this.mode = this.preset;
         }
     }

@@ -56,7 +56,8 @@ export class DebugOverlay {
         this.stats.dom.style.left = "0px";
         document.body.appendChild(this.stats.dom);
 
-        this.gui = new GUI({ title: "Black Tide - Lesson 3" });
+        this.gui = new GUI({ title: "Black Tide - Debug" });
+        this.gui.close();
 
         const loopFolder = this.gui.addFolder("Engine Loop");
         loopFolder.add(engine, "timeScale", 0, 2, 0.05).name("Time Scale");
@@ -166,6 +167,7 @@ export class DebugOverlay {
             }
         }
 
+        this.gui.close();
         window.addEventListener("keydown", this.handleKeyDown);
     }
 
