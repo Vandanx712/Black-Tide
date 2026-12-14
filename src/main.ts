@@ -1,6 +1,7 @@
 import './style.css'
 import * as THREE from "three"
 import { Engine } from './engine/Engine'
+import { assetManager } from './engine/AssetManager'
 import { DebugOverlay } from './engine/DebugOverLay'
 import { ShipView } from './world/ShipView'
 import { OceanMesh } from './world/OceanMesh'
@@ -60,7 +61,8 @@ const app = document.getElementById("app")
 if (!app) throw new Error("Missing #app container")
 
 let debugOverlay: DebugOverlay
-const ship = new ShipView()
+void assetManager.preload(['/assets/models/shp_sloop.glb'])
+const ship = new ShipView(useGameStore.getState().profile.shipClass)
 const shipBuoyancy = createShipBuoyancyState()
 ship.root.rotation.order = 'YXZ';
 
@@ -295,9 +297,8 @@ const engine = new Engine(app, {
     stepFloatingChests(floatingChests, dt);
 
     // 4. Visual feedback on ship rig (rudder swing + sail furled/battle/full)
-    ship.rudderPivot.rotation.y = shipSim.rudderAngle * 0.55;
-    const targetSailScaleY = shipSim.sailLevel === 0 ? 0.15 : shipSim.sailLevel === 0.5 ? 0.65 : 1.0;
-    ship.sailRig.scale.y += (targetSailScaleY - ship.sailRig.scale.y) * (1 - Math.exp(-8 * dt));
+    ship.setRudderAngle(shipSim.rudderAngle);
+    ship.setSailDeployment(shipSim.sailLevel, dt);
 
     // 5. Convoy Threat Sharing + AI Fleet FSM + Physics + Loot Drops + Ramming + Swept Ballistics
     for (const convoy of convoys.values()) {
@@ -356,6 +357,8 @@ const engine = new Engine(app, {
         entry.buoyancy.roll + ai.sim.turnHeel + ai.combat.recoilRollOffset
       );
       entry.view.setDamageVisuals(ai.combat.sailHp / aiSpec.maxSailHp, ai.combat.sinkProgress);
+      entry.view.setRudderAngle(ai.sim.rudderAngle);
+      entry.view.setSailDeployment(ai.sim.sailLevel, dt);
       combatTargets[i + 1].y = entry.buoyancy.y;
 
       if (ai.combat.sunk && !entry.lootSpawned) {
@@ -459,7 +462,11 @@ const engine = new Engine(app, {
   },
   onRender: (_alpha, frameDt) => {
     skyWeather.update(frameDt, shipSim.x, shipSim.z, engine.camera.position, engine.camera);
-    ship.setNightLantern(Math.max(skyWeather.nightFactor, skyWeather.weather === 'StormSquall' ? 0.8 : 0));
+    const lanternFactor = Math.max(skyWeather.nightFactor, skyWeather.weather === 'StormSquall' ? 0.8 : 0);
+    ship.setNightLantern(lanternFactor, true);
+    for (let i = 0; i < aiFleet.length; i++) {
+      aiFleet[i].view.setNightLantern(lanternFactor, false);
+    }
     ocean.syncAtmosphere(skyWeather, wind, oceanSim.waves);
     ocean.update(envSim.simTime, oceanSim.waveScale, debugOverlay.state.oceanWireframe);
 
@@ -582,6 +589,7 @@ const playerCombat = createShipCombatState('player', shipSim.shipClass);
 function applySavedUpgradesToPlayer(): void {
   const prof = useGameStore.getState().profile;
   shipSim.shipClass = prof.shipClass;
+  ship.setShipClass(prof.shipClass);
   const spec = SHIP_SPECS[prof.shipClass];
   const hullMul = [1, 1.25, 1.55][prof.upgrades.hull] ?? 1;
   playerCombat.hullHp = Math.round(spec.maxHullHp * hullMul);
@@ -632,7 +640,7 @@ function spawnAIShip(
   leaderId?: string,
   formationOffset?: FormationOffset
 ): void {
-  const view = new ShipView();
+  const view = new ShipView(shipClass);
   view.root.rotation.order = 'YXZ';
   view.setFactionSailColor(sailColorHex);
   engine.scene.add(view.root);

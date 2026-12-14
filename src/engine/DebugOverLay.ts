@@ -84,6 +84,7 @@ export class DebugOverlay {
             .add(shipSim, "shipClass", ["sloop", "brigantine", "galleon"])
             .name("Ship Class")
             .onChange((nextClass: ShipClassId) => {
+                ship.setShipClass(nextClass);
                 if (combatDebug) {
                     const prevSpec = SHIP_SPECS[prevShipClass];
                     const nextSpec = SHIP_SPECS[nextClass];
