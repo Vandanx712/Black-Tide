@@ -318,7 +318,7 @@ Black-Tide/
   - *Tips:* Never push `60Hz` raw numbers straight into React `useState`. Emit a lightweight `hud:snapshot` from the engine every `50–100ms` (or only when values meaningfully change) and keep pointer/keyboard focus cleanly managed when modals open.
   - *Build:* Full React HUD (Compass, Sail/Anchor/Ammo, Minimap), Port Tavern Contracts, and live 3D Drydock Ship Builder.
 
-- [ ] **Lesson 11 — Extract `packages/shared` & Authoritative Node.js `ws` Server**
+- [x] **Lesson 11 — Extract `packages/shared` & Authoritative Node.js `ws` Server**
   - *Learn:* `pnpm` monorepo (`packages/shared`, `packages/client`, `packages/server`), sharing `src/sim/` (`WaveSystem`, `ShipPhysics`, `ArchipelagoGen`, `Ballistics`) identically between browser & Node.js, `20Hz` server simulation loop, `Zod` packet validation, Match/Shard rooms.
   - *Tips:* Because `src/sim/` never imported `three` or `window`, moving it to `packages/shared` takes minutes! Test server ticks deterministically with headless unit tests before connecting two browser tabs.
   - *Build:* Live multiplayer sea battles across two browser tabs with server-authoritative hits, wind, waves, and loot.

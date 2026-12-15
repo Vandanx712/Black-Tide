@@ -1,0 +1,15 @@
+                                                                                                                                                                           
+{                                                                                                                                                                        
+    "extends": "../../tsconfig.base.json",                                                                                                                                 
+    "compilerOptions": {                                                                                                                                                   
+        "lib": ["ES2023", "DOM"],                                                                                                                                            
+        "jsx": "react-jsx",                                                                                                                                                  
+        "types": ["vite/client"],                                                                                                                                            
+        "allowArbitraryExtensions": true,                                                                                                                                    
+        "allowImportingTsExtensions": true,                                                                                                                                  
+        "moduleDetection": "force",                                                                                                                                          
+        "noEmit": true                                                                                                                                                       
+    },                                                                                                                                                                     
+    "include": ["src"]                                                                                                                                                     
+}                                                                                                                                                                        
+          
