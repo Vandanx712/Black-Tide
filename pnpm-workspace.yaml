@@ -1,4 +1,6 @@
 packages:
       - "packages/*"
 allowBuilds:
+  argon2: set this to true or false
   esbuild: true
+  msgpackr-extract: set this to true or false

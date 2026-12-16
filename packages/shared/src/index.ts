@@ -8,5 +8,6 @@ export * from './physics/ShipBuoyancy';
 export * from './entities/ShipPhysics';
 export * from './entities/LootSystem';
 export * from './combat/CombatSystem';
-export * from './ai/AIShipController';  
+export * from './ai/AIShipController';
 export * from './net/Protocol'
+export * from './net/Codec';
