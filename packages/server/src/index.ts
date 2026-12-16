@@ -1,63 +1,32 @@
-import { WebSocketServer, type WebSocket } from "ws";
-import { ClientPacketSchema, type ServerPacket } from "@black-tide/shared";
-import { GameRoom } from "./GameRoom";
+import http from 'node:http';
+import { GameRoom } from './GameRoom';
+import { attachWebSocketGateway } from './ws/wsGateway';
+import cors from "cors"
+import express from "express"
+import indexRouter from './routers';
+import 'dotenv/config'
+import { createDb } from './db';
+import { InMemoryUserStore } from './store/UserStore';
+import { PostgresUserStore } from './store/PostgresUserStore';
+import { RedisLeaderboard } from './cache/RedisLeaderboard';
 
-const PORT = Number(process.env.PORT ?? 3001)
-const wss = new WebSocketServer({ port: PORT })
-const room = new GameRoom()
-room.start()
+const PORT = Number(process.env.PORT ?? 3001);
 
-function sendError(ws: WebSocket, message: string): void {
-    if (ws.readyState === ws.OPEN) {
-        const err: ServerPacket = { type: "error", message }
-        ws.send(JSON.stringify(err))
-    }
-}
+const db = process.env.DATABASE_URL ? createDb(process.env.DATABASE_URL) : null
+export const userStore = db ? new PostgresUserStore(db) : new InMemoryUserStore();
+export const profileStore = db ? new ProfileStore(db) : null;
+export const leaderboard = new RedisLeaderboard(process.env.REDIS_URL);
+const room = new GameRoom();
+room.start();
 
-wss.on("connection", (ws) => {
-    let playerId: string | null = null
+const app = express()
+app.use(cors({ origin: process.env.GAME_CLIENT || "http://localhost:5173" }))
+app.use(express.json({ limit: "8kb" }))
+app.use("/api/v1", indexRouter)
 
-    ws.on("message", (raw) => {
-        let parsedJson: unknown
-        try {
-            parsedJson = JSON.parse(raw.toString());
-        } catch (error) {
-            sendError(ws, 'Invalid JSON packet');
-            return;
-        }
+const httpServer = http.createServer(app);
+attachWebSocketGateway(httpServer, room);
 
-        const result = ClientPacketSchema.safeParse(parsedJson);
-        if (!result.success) {
-            sendError(ws, 'Invalid packet schema');
-            return;
-        }
-
-        const packet = result.data;
-        if (packet.type === 'join') {
-            if (playerId) {
-                sendError(ws, 'Already joined');
-                return;
-            }
-            const session = room.addPlayer(ws, packet);
-            playerId = session.id;
-            console.log(`[Server] ${session.name} (${session.id}) joined on ${packet.shipClass}`);
-            return;
-        }
-
-        if (!playerId) {
-            sendError(ws, 'Must send join packet first');
-            return;
-        }
-        room.queueInput(playerId, packet);
-    })
-
-
-    ws.on("close", () => {
-        if (playerId) {
-            console.log(`[Server] ${playerId} disconnected`);
-            room.removePlayer(playerId);
-        }
-    })
-})
-
-console.log(`[Black Tide Server] Authoritative 20Hz ws listening on ws://localhost:${PORT}`);
+httpServer.listen(PORT, () => {
+    console.log(`[Black Tide Server] Express + 20Hz WS listening on http://localhost:${PORT}`);
+});

@@ -24,6 +24,7 @@ import {
     toggleAnchor,
     triggerEmergencyRepair,
     updateWaveDefinitions,
+    encodePacket,
     type AuthoritativeEnvironmentSnapshot,
     type CombatTarget,
     type FloatingChest,
@@ -136,48 +137,21 @@ export class GameRoom {
     }
 
     public queueInput(playerId: string, packet: InputPacket): void {
-        const player = this.players.get(playerId)
-        if (!player) return
-        if (packet.seq <= player.lastProcessedSeq) return
-        player.lastProcessedSeq = packet.seq
-        player.latestSteer = packet.steer
-        player.queuedInputs.push(packet)
+        const player = this.players.get(playerId);
+        if (!player) return;
+        const lastQueuedSeq = player.queuedInputs.at(-1)?.seq ?? player.lastProcessedSeq;
+        if (packet.seq <= lastQueuedSeq) return;
+        if (player.queuedInputs.length < 18) {
+            player.queuedInputs.push(packet);
+        }
     }
 
     private stepTick(): void {
         this.tick++
 
-        for (const player of this.players.values()) {
-            for (const pkt of player.queuedInputs) {
-                if (pkt.sailDelta === 1 || pkt.sailDelta === -1) {
-                    stepSailLevel(player.ship, pkt.sailDelta);
-                }
-                if (pkt.toggleAnchor) {
-                    toggleAnchor(player.ship);
-                }
-                if (pkt.ammoType) {
-                    player.combat.selectedAmmo = pkt.ammoType;
-                }
-                if (pkt.repair) {
-                    triggerEmergencyRepair(player.ship, player.combat);
-                }
-                if (pkt.fireSide === -1 || pkt.fireSide === 1) {
-                    fireBroadside(
-                        player.ship,
-                        player.combat,
-                        pkt.fireSide,
-                        player.buoyancy.roll,
-                        player.buoyancy.y,
-                        this.projectilePool
-                    );
-                }
-            }
-            player.queuedInputs.length = 0;
-        }
-
         const targets: CombatTarget[] = []
         for (const p of this.players.values()) {
-            targets.push({ ship: p.ship, combat: p.combat,y:p.buoyancy.y})
+            targets.push({ ship: p.ship, combat: p.combat, y: p.buoyancy.y })
         }
 
         for (let s = 0; s < SUBSTEPS_PER_TICK; s++) {
@@ -187,6 +161,19 @@ export class GameRoom {
             for (const p of this.players.values()) {
                 const spec = SHIP_SPECS[p.ship.shipClass];
                 const sailRatio = p.combat.sailHp / spec.maxSailHp;
+                const pkt = p.queuedInputs.shift();
+                if (pkt) {
+                    p.lastProcessedSeq = pkt.seq;
+                    p.latestSteer = pkt.steer;
+                    if (pkt.sailDelta === 1 || pkt.sailDelta === -1) stepSailLevel(p.ship, pkt.sailDelta);
+                    if (pkt.toggleAnchor) toggleAnchor(p.ship);
+                    if (pkt.ammoType) p.combat.selectedAmmo = pkt.ammoType;
+                    if (pkt.repair) triggerEmergencyRepair(p.ship, p.combat);
+                    if (pkt.fireSide === -1 || pkt.fireSide === 1) {
+                        fireBroadside(p.ship, p.combat, pkt.fireSide, p.buoyancy.roll, p.buoyancy.y, this.projectilePool);
+                    }
+                }
+
                 stepShipPhysics(
                     p.ship,
                     { steer: p.combat.sunk ? 0 : p.latestSteer },
@@ -226,6 +213,10 @@ export class GameRoom {
     }
 
     private broadcastSnapshot(): void {
+        const BASE_SIGHT_RADIUS = 1100;
+        const MIN_SIGHT_RADIUS = 220;
+        const sightRadius = Math.max(MIN_SIGHT_RADIUS, BASE_SIGHT_RADIUS * this.env.visibility);
+        const sightRadiusSq = sightRadius * sightRadius;
         const ships: NetShipState[] = [];
         for (const p of this.players.values()) {
             const spec = SHIP_SPECS[p.ship.shipClass];
@@ -280,27 +271,50 @@ export class GameRoom {
 
         captureEnvironmentSnapshot(this.env, this.wind, this.envSnapshot)
 
-        const payload = JSON.stringify({
-            type: 'snapshot',
-            tick: this.tick,
-            serverTime: Date.now(),
-            wind: this.wind,
-            env: this.envSnapshot,
-            ships,
-            projectiles,
-            chests,
-        } satisfies ServerPacket);
+        const serverTime = Date.now();
+        for (const recipient of this.players.values()) {
+            if (recipient.socket.readyState !== recipient.socket.OPEN) continue;
 
-        for (const p of this.players.values()) {
-            if (p.socket.readyState === p.socket.OPEN) {
-                p.socket.send(payload);
-            }
+            const rx = recipient.ship.x;
+            const rz = recipient.ship.z;
+
+            const visibleShips = ships.filter((s) => {
+                if (s.id === recipient.id) return true;
+                const dx = s.x - rx;
+                const dz = s.z - rz;
+                return dx * dx + dz * dz <= sightRadiusSq;
+            });
+
+            const visibleProjectiles = projectiles.filter((pr) => {
+                const dx = pr.x - rx;
+                const dz = pr.z - rz;
+                return dx * dx + dz * dz <= sightRadiusSq;
+            });
+
+            const visibleChests = chests.filter((c) => {
+                const dx = c.x - rx;
+                const dz = c.z - rz;
+                return dx * dx + dz * dz <= sightRadiusSq;
+            });
+
+            recipient.socket.send(
+                encodePacket({
+                    type: 'snapshot',
+                    tick: this.tick,
+                    serverTime,
+                    wind: this.wind,
+                    env: this.envSnapshot,
+                    ships: visibleShips,
+                    projectiles: visibleProjectiles,
+                    chests: visibleChests,
+                } satisfies ServerPacket)
+            );
         }
     }
 
     private send(socket: WebSocket, packet: ServerPacket): void {
         if (socket.readyState === socket.OPEN) {
-            socket.send(JSON.stringify(packet));
+            socket.send(encodePacket(packet));
         }
     }
 }

@@ -17,6 +17,7 @@ import type { SkyWeatherSystem } from "../world/SkyWeatherSystem";
 import type { OceanMesh } from "../world/OceanMesh";
 import type { EnvironmentQualityLevel } from "../world/environment/QualitySettings";
 import type { AudioSystem } from "./AudioSystem";
+import type { NetworkClient } from "../net/NetworkClient";
 
 export interface DebugOverlayState {
     showAxes: boolean;
@@ -52,7 +53,8 @@ export class DebugOverlay {
         ocean?: OceanMesh,
         combatDebug?: { player: ShipCombatState; target: ShipCombatState; pool: ProjectilePool },
         audio?: AudioSystem,
-        lootFleetDebug?: { cargo: PlayerCargoState; fleet: readonly AIShipAgent[] }
+        lootFleetDebug?: { cargo: PlayerCargoState; fleet: readonly AIShipAgent[] },
+        netClient?: NetworkClient
     ) {
         this.stats = new Stats();
         this.stats.showPanel(0);
@@ -134,6 +136,14 @@ export class DebugOverlay {
         navalFolder.add(this.state, "overrideWindStrength").name("Override Wind");
         navalFolder.add(this.state, "windStrength", 0.2, 2.0, 0.05).name("Manual Wind Strength");
         navalFolder.add(wind, "strength").name("Wind Strength").listen();
+
+        if (netClient) {
+            const netFolder = this.gui.addFolder("Netcode (Lesson 12)");
+            netFolder.add(netClient, "fakeLagEnabled").name("Fake 150ms + 5% Loss");
+            netFolder.add(netClient, "fakeOneWayMs", 0, 250, 5).name("One-Way Ping (ms)");
+            netFolder.add(netClient, "fakePacketLoss", 0, 0.25, 0.01).name("Packet Loss");
+            netFolder.add(netClient, "pendingCount").name("Pending Inputs").listen();
+        }
 
         if (combatDebug) {
             const combatFolder = this.gui.addFolder("Combat & Pool");

@@ -48,6 +48,7 @@ import {
   type AIShipAgent,
   type ConvoyState,
   type FormationOffset,
+  SIM_FIXED_DT,
 } from '@black-tide/shared'
 import { CameraDirector } from './engine/CameraDirector'
 import { ArchipelagoView } from './world/ArchipelagoView'
@@ -71,9 +72,6 @@ const isMultiplayer = urlParams.get('mp') === '1';
 const playerName = urlParams.get('name') ?? `Captain-${Math.floor(Math.random() * 900 + 100)}`;
 const netClient = new NetworkClient();
 let lastSnapshotTick = -1;
-let mySnapTargetX = 0;
-let mySnapTargetZ = 0;
-let mySnapTargetYaw = 0;
 let hasInitialNetShip = false;
 
 if (isMultiplayer) {
@@ -107,6 +105,9 @@ const world = createArchipelago(1715)
 const shipInput: ShipInput = { steer: 0 };
 const playerCargo = createPlayerCargoState();
 const floatingChests: FloatingChest[] = [];
+const reconcileSim = createShipSimState(shipSim.shipClass);
+let pendingSailDelta: -1 | 0 | 1 | undefined;
+let pendingAnchorToggle = false;
 let aimedBroadside: Broadside = 1;
 let prevLightningFlash = 0;
 let playerCargoDroppedOnSink = false;
@@ -145,18 +146,18 @@ window.addEventListener('mousemove', (e) => {
 // 2. Register discrete one-shot actions (W / S sails, Space anchor)
 input.onPress('KeyW', () => {
   if (!isPlayingUnlocked()) return;
-  if (isMultiplayer) netClient.sendInput({ sailDelta: 1 });
-  else stepSailLevel(shipSim, 1);
+  stepSailLevel(shipSim, 1);
+  if (isMultiplayer) pendingSailDelta = 1
 });
 input.onPress('KeyS', () => {
   if (!isPlayingUnlocked()) return;
-  if (isMultiplayer) netClient.sendInput({ sailDelta: -1 });
-  else stepSailLevel(shipSim, -1);
+  stepSailLevel(shipSim, -1);
+  if (isMultiplayer) pendingSailDelta = -1
 });
 input.onPress('Space', () => {
   if (!isPlayingUnlocked()) return;
-  if (isMultiplayer) netClient.sendInput({ toggleAnchor: true });
-  else toggleAnchor(shipSim);
+  toggleAnchor(shipSim);
+  if (isMultiplayer) pendingAnchorToggle = true
   audio.playAnchorChain(shipSim.anchorDropped && !shipSim.anchorRaising);
 });
 input.onPress('KeyC', () => { if (useGameStore.getState().screen === 'PLAYING') cameraDirector.togglePreset(); });
@@ -287,21 +288,30 @@ const engine = new Engine(app, {
     }
 
     if (isMultiplayer) {
-      netClient.tickSteering(shipInput.steer, dt);
+      const spec = SHIP_SPECS[shipSim.shipClass];
+      stepShipPhysics(
+        shipSim, shipInput, wind, dt,
+        playerCombat.floodWaterKg,
+        playerCombat.sailHp / spec.maxSailHp,
+        world
+      );
+      netClient.pushFrameInput(shipInput.steer, {
+        sailDelta: pendingSailDelta,
+        toggleAnchor: pendingAnchorToggle || undefined,
+      });
+      pendingSailDelta = undefined;
+      pendingAnchorToggle = false;
       const snap = netClient.latestSnapshot;
       if (snap) {
         const isNewSnapshot = snap.tick !== lastSnapshotTick;
         if (isNewSnapshot) {
           lastSnapshotTick = snap.tick;
-
-          // Fix 1: Preserve smooth 60Hz simTime so ocean waves & buoyancy never stutter backward
           const clientSimTime = envSim.simTime;
           applyAuthoritativeEnvironmentSnapshot(envSim, wind, snap.env);
           const timeDiff = snap.env.timestamp - clientSimTime;
           envSim.simTime = Math.abs(timeDiff) > 0.25
             ? snap.env.timestamp
             : clientSimTime + timeDiff * 0.15;
-
           const syncedWaveScale = debugOverlay.state.overrideWaveScale
             ? debugOverlay.state.waveScale
             : envSim.waveScale;
@@ -309,49 +319,52 @@ const engine = new Engine(app, {
         }
 
         const myNet = snap.ships.find((s) => s.id === netClient.playerId);
-        if (myNet) {
-          if (!hasInitialNetShip) {
-            hasInitialNetShip = true;
-            shipSim.x = myNet.x;
-            shipSim.z = myNet.z;
-            shipSim.yaw = myNet.yaw;
-            mySnapTargetX = myNet.x;
-            mySnapTargetZ = myNet.z;
-            mySnapTargetYaw = myNet.yaw;
-          } else if (isNewSnapshot) {
-            mySnapTargetX = myNet.x;
-            mySnapTargetZ = myNet.z;
-            mySnapTargetYaw = myNet.yaw;
-          } else {
-            mySnapTargetX += myNet.vx * dt;
-            mySnapTargetZ += myNet.vz * dt;
-            mySnapTargetYaw += myNet.angularVel * dt;
+        if (isNewSnapshot && myNet) {
+          netClient.acknowledgeSeq(myNet.lastProcessedSeq);
+
+          // Start reconcileSim from authoritative server state
+          reconcileSim.shipClass = myNet.shipClass;
+          reconcileSim.x = myNet.x;
+          reconcileSim.z = myNet.z;
+          reconcileSim.yaw = myNet.yaw;
+          reconcileSim.vx = myNet.vx;
+          reconcileSim.vz = myNet.vz;
+          reconcileSim.angularVel = myNet.angularVel;
+          reconcileSim.sailLevel = myNet.sailLevel;
+          reconcileSim.rudderAngle = myNet.rudderAngle;
+          reconcileSim.anchorDropped = myNet.anchorDropped;
+          reconcileSim.anchorRaising = myNet.anchorRaising;
+
+          // Replay unacknowledged inputs on top of server state
+          const sailRatio = myNet.sailHp / myNet.maxSailHp;
+          for (let i = 0; i < netClient.pendingInputs.length; i++) {
+            const inp = netClient.pendingInputs[i];
+            if (inp.sailDelta === 1 || inp.sailDelta === -1) stepSailLevel(reconcileSim, inp.sailDelta);
+            if (inp.toggleAnchor) toggleAnchor(reconcileSim);
+            stepShipPhysics(reconcileSim, { steer: inp.steer }, wind, SIM_FIXED_DT, 0, sailRatio, world);
           }
 
-          shipSim.vx = myNet.vx;
-          shipSim.vz = myNet.vz;
-          shipSim.angularVel = myNet.angularVel;
-          shipSim.sailLevel = myNet.sailLevel;
-          shipSim.rudderAngle = myNet.rudderAngle;
-          shipSim.anchorDropped = myNet.anchorDropped;
-          shipSim.anchorRaising = myNet.anchorRaising;
+          // Sync authoritative velocities/rigging, and smoothly blend any small positional error
+          shipSim.vx = reconcileSim.vx;
+          shipSim.vz = reconcileSim.vz;
+          shipSim.angularVel = reconcileSim.angularVel;
+          shipSim.sailLevel = reconcileSim.sailLevel;
+          shipSim.rudderAngle = reconcileSim.rudderAngle;
+          shipSim.anchorDropped = reconcileSim.anchorDropped;
+          shipSim.anchorRaising = reconcileSim.anchorRaising;
+          shipSim.forwardSpeed = reconcileSim.forwardSpeed;
 
-          // Fix 2a: Dead-reckon local ship at 60Hz & gently correct toward authoritative target
-          shipSim.x += shipSim.vx * dt;
-          shipSim.z += shipSim.vz * dt;
-          shipSim.yaw += shipSim.angularVel * dt;
-
-          const blend = 1 - Math.exp(-12 * dt);
-          shipSim.x += (mySnapTargetX - shipSim.x) * blend;
-          shipSim.z += (mySnapTargetZ - shipSim.z) * blend;
-          let dYaw = ((mySnapTargetYaw - shipSim.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          const err = Math.hypot(reconcileSim.x - shipSim.x, reconcileSim.z - shipSim.z);
+          const corr = err > 8 || !hasInitialNetShip ? 1.0 : 0.25;
+          hasInitialNetShip = true;
+          shipSim.x += (reconcileSim.x - shipSim.x) * corr;
+          shipSim.z += (reconcileSim.z - shipSim.z) * corr;
+          let dYaw = ((reconcileSim.yaw - shipSim.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
           if (dYaw < -Math.PI) dYaw += Math.PI * 2;
-          shipSim.yaw += dYaw * blend;
+          shipSim.yaw += dYaw * corr;
+        }
 
-          const fwdX = -Math.sin(shipSim.yaw);
-          const fwdZ = -Math.cos(shipSim.yaw);
-          shipSim.forwardSpeed = shipSim.vx * fwdX + shipSim.vz * fwdZ;
-
+        if (myNet) {
           playerCombat.hullHp = myNet.hullHp;
           playerCombat.sailHp = myNet.sailHp;
           playerCombat.sunk = myNet.sunk;
@@ -376,7 +389,7 @@ const engine = new Engine(app, {
 
         const lanternFactor = Math.max(skyWeather.nightFactor, skyWeather.weather === 'StormSquall' ? 0.8 : 0);
         remoteShips.syncFromSnapshot(
-          snap.ships, netClient.playerId, isNewSnapshot, wind,
+          snap.ships, netClient.playerId, snap.tick, wind,
           envSim.simTime, oceanSim.waveScale, oceanSim.waves, lanternFactor, dt
         );
 
@@ -893,7 +906,8 @@ debugOverlay = new DebugOverlay(
   {
     cargo: playerCargo,
     fleet: aiAgents,
-  }
+  },
+  isMultiplayer ? netClient : undefined
 )
 const gameStateAdapter = new GameStateAdapter({
   world,

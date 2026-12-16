@@ -18,6 +18,7 @@ export const JoinPacketSchema = z.object({
     type: z.literal('join'),
     name: z.string().trim().min(1).max(20),
     shipClass: ShipClassSchema,
+    token:z.string().min(10).max(1024).optional()
 });
 
 export const InputPacketSchema = z.object({

@@ -4,6 +4,7 @@ import {
     createShipBuoyancyState,
     createShipSimState,
     stepShipBuoyancy,
+    SERVER_TICK_MS,
     type NetShipState,
     type ShipBuoyancyState,
     type ShipSimState,
@@ -12,14 +13,20 @@ import {
 } from '@black-tide/shared';
 import { ShipView } from '../world/ShipView';
 
+const INTERP_DELAY_MS = 100;      // 2 server ticks at 20Hz                                                                                                              
+const MAX_EXTRAPOLATE_SEC = 0.15; // safety cap if >150ms burst drop occurs                                                                                              
+
+interface BufferedShipSample {
+    serverMs: number;
+    net: NetShipState;
+}
+
 interface RemoteShipEntry {
     id: string;
     view: ShipView;
     sim: ShipSimState;
     buoyancy: ShipBuoyancyState;
-    targetX: number;
-    targetZ: number;
-    targetYaw: number;
+    samples: BufferedShipSample[];
     sinkProgress: number;
 }
 
@@ -29,6 +36,8 @@ export class RemoteShipsManager {
     private readonly seenIds = new Set<string>();
     private readonly scene: THREE.Scene;
 
+    private interpServerMs: number | null = null;
+
     constructor(scene: THREE.Scene) {
         this.scene = scene;
     }
@@ -36,7 +45,7 @@ export class RemoteShipsManager {
     public syncFromSnapshot(
         ships: readonly NetShipState[],
         myPlayerId: string | null,
-        isNewSnapshot: boolean,
+        snapTick: number,
         wind: WindState,
         simTime: number,
         waveScale: number,
@@ -46,6 +55,16 @@ export class RemoteShipsManager {
     ): void {
         this.seenIds.clear();
 
+        const snapServerMs = snapTick * SERVER_TICK_MS;
+        const targetPlayMs = snapServerMs - INTERP_DELAY_MS;
+        if (this.interpServerMs === null) {
+            this.interpServerMs = targetPlayMs;
+        } else {
+            this.interpServerMs += dt * 1000;
+            const drift = targetPlayMs - this.interpServerMs;
+            // Hard-snap only on big hiccups (>250ms), otherwise gently pull into sync                                                                                         
+            this.interpServerMs += Math.abs(drift) > 250 ? drift : drift * 0.1;
+        }
         for (const net of ships) {
             if (net.id === myPlayerId) continue;
             this.seenIds.add(net.id);
@@ -71,40 +90,60 @@ export class RemoteShipsManager {
                     view,
                     sim,
                     buoyancy: createShipBuoyancyState(),
-                    targetX: net.x,
-                    targetZ: net.z,
-                    targetYaw: net.yaw,
+                    samples: [],
                     sinkProgress: net.sunk ? 1 : 0,
                 };
                 this.entries.set(net.id, entry);
             }
 
-            if (isNewSnapshot) {
-                entry.targetX = net.x;
-                entry.targetZ = net.z;
-                entry.targetYaw = net.yaw;
-                entry.sim.vx = net.vx;
-                entry.sim.vz = net.vz;
-                entry.sim.angularVel = net.angularVel;
-                entry.sim.sailLevel = net.sailLevel;
-                entry.sim.rudderAngle = net.rudderAngle;
-                entry.sim.anchorDropped = net.anchorDropped;
-                entry.sim.anchorRaising = net.anchorRaising;
-            } else {
-                // Dead-reckon target between 20Hz snapshots so ships never surge/brake
-                entry.targetX += entry.sim.vx * dt;
-                entry.targetZ += entry.sim.vz * dt;
-                entry.targetYaw += entry.sim.angularVel * dt;
+            const samples = entry.samples;
+            if (samples.length === 0 || snapServerMs > samples[samples.length - 1].serverMs) {
+                samples.push({ serverMs: snapServerMs, net });
+                if (samples.length > 25) samples.shift();
             }
 
-            entry.sim.x += entry.sim.vx * dt;
-            entry.sim.z += entry.sim.vz * dt;
-            entry.sim.yaw += entry.sim.angularVel * dt;
+            const playMs = this.interpServerMs;
+            const newest = samples[samples.length - 1];
+            if (playMs <= samples[0].serverMs) {
+                const s0 = samples[0].net;
+                entry.sim.x = s0.x;
+                entry.sim.z = s0.z;
+                entry.sim.yaw = s0.yaw;
+                entry.sim.rudderAngle = s0.rudderAngle;
+                entry.sim.sailLevel = s0.sailLevel;
+                entry.sim.vx = s0.vx;
+                entry.sim.vz = s0.vz;
+            } else if (playMs >= newest.serverMs) {
+                const extraSec = Math.min(MAX_EXTRAPOLATE_SEC, (playMs - newest.serverMs) / 1000);
+                entry.sim.x = newest.net.x + newest.net.vx * extraSec;
+                entry.sim.z = newest.net.z + newest.net.vz * extraSec;
+                entry.sim.yaw = newest.net.yaw + newest.net.angularVel * extraSec;
+                entry.sim.rudderAngle = newest.net.rudderAngle;
+                entry.sim.sailLevel = newest.net.sailLevel;
+                entry.sim.vx = newest.net.vx;
+                entry.sim.vz = newest.net.vz;
+            } else {
+                for (let i = 0; i < samples.length - 1; i++) {
+                    const a = samples[i];
+                    const b = samples[i + 1];
+                    if (a.serverMs <= playMs && playMs <= b.serverMs) {
+                        const span = Math.max(1, b.serverMs - a.serverMs);
+                        const t = Math.max(0, Math.min(1, (playMs - a.serverMs) / span));
+                        entry.sim.x = a.net.x + (b.net.x - a.net.x) * t;
+                        entry.sim.z = a.net.z + (b.net.z - a.net.z) * t;
+                        entry.sim.yaw = lerpAngle(a.net.yaw, b.net.yaw, t);
+                        entry.sim.rudderAngle = a.net.rudderAngle + (b.net.rudderAngle - a.net.rudderAngle) * t;
+                        entry.sim.sailLevel = b.net.sailLevel;
+                        entry.sim.vx = b.net.vx;
+                        entry.sim.vz = b.net.vz;
+                        break;
+                    }
+                }
+            }
 
-            const blend = 1 - Math.exp(-12 * dt);
-            entry.sim.x += (entry.targetX - entry.sim.x) * blend;
-            entry.sim.z += (entry.targetZ - entry.sim.z) * blend;
-            entry.sim.yaw = lerpAngle(entry.sim.yaw, entry.targetYaw, blend);
+            while (samples.length > 2 && samples[1].serverMs <= playMs) {
+                samples.shift();
+            }
 
             const spec = SHIP_SPECS[entry.sim.shipClass];
             entry.sinkProgress = net.sunk ? Math.min(1, entry.sinkProgress + dt * 0.25) : 0;
@@ -143,6 +182,7 @@ export class RemoteShipsManager {
             entry.view.dispose();
         }
         this.entries.clear();
+        this.interpServerMs = null;
     }
 }
 
