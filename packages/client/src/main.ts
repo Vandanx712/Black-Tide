@@ -61,22 +61,89 @@ import { mountGameUI } from './ui/mountUI'
 import { gameBus } from './engine/EventBus';
 import { getDefaultShipName, SHIP_PRICES, UPGRADE_TIERS, useGameStore } from './store/useGameStore';
 import { GameStateAdapter } from './ui/core/GameStateAdapter';
-import { NetworkClient } from './net/NetworkClient'
+import { NetworkClient, normalizeWsUrl } from './net/NetworkClient'
 import { RemoteShipsManager } from './net/RemoteShipsManager'
+import { apiBuyOrSelectShip, apiBuyUpgrade, fetchMyProfile } from './net/apiClient'
 
 const app = document.getElementById("app")
 if (!app) throw new Error("Missing #app container")
 
 const urlParams = new URLSearchParams(window.location.search);
-const isMultiplayer = urlParams.get('mp') === '1';
+const shardFromUrl = urlParams.get('ws') ?? urlParams.get('shard');
+let isMultiplayer = urlParams.get('mp') === '1' || Boolean(urlParams.get('shard'));
 const playerName = urlParams.get('name') ?? `Captain-${Math.floor(Math.random() * 900 + 100)}`;
 const netClient = new NetworkClient();
 let lastSnapshotTick = -1;
 let hasInitialNetShip = false;
 
-if (isMultiplayer) {
-  const wsUrl = urlParams.get('ws') ?? 'ws://localhost:3001';
-  netClient.connect(wsUrl, playerName, useGameStore.getState().profile.shipClass);
+if (shardFromUrl) {
+  useGameStore.getState().updateLobby({ serverUrl: shardFromUrl });
+}
+
+function clearOfflineAiFleet(): void {
+  for (const entry of aiFleet) {
+    engine.scene.remove(entry.view.root);
+    entry.view.dispose();
+  }
+  aiFleet.length = 0;
+  aiAgents.length = 0;
+  agentById.clear();
+  convoys.clear();
+  combatTargets.length = 1;
+}
+
+function connectToMultiplayer(rawWsUrl: string): void {
+  const wsUrl = normalizeWsUrl(rawWsUrl);
+  isMultiplayer = true;
+  clearOfflineAiFleet();
+  lastSnapshotTick = -1;
+  hasInitialNetShip = false;
+
+  const st = useGameStore.getState();
+  const displayName = st.auth.user?.username ?? (urlParams.get('name') ?? st.profile.captainName ?? playerName);
+  st.updateLobby({
+    status: 'connecting',
+    serverUrl: wsUrl,
+    statusDetail: `Dialing ${wsUrl}...`,
+    peers: [],
+  });
+
+  netClient.connect(wsUrl, displayName, st.profile.shipClass, st.auth.token, {
+    onWelcome: (id, seed) => {
+      useGameStore.getState().updateLobby({
+        status: 'connected',
+        statusDetail: `Connected as ${displayName} (${id}, seed ${seed}).`,
+      });
+    },
+    onError: (msg) => {
+      useGameStore.getState().updateLobby({
+        status: 'unavailable',
+        statusDetail: `Server error: ${msg}`,
+      });
+    },
+    onClose: () => {
+      if (useGameStore.getState().lobby.status === 'connected' || useGameStore.getState().lobby.status === 'connecting') {
+        useGameStore.getState().updateLobby({
+          status: 'unavailable',
+          statusDetail: 'Multiplayer server unavailable or disconnected.',
+          peers: [],
+        });
+      }
+    },
+  });
+}
+
+function disconnectFromMultiplayer(): void {
+  netClient.dispose();
+  remoteShips.dispose();
+  isMultiplayer = false;
+  lastSnapshotTick = -1;
+  hasInitialNetShip = false;
+  useGameStore.getState().updateLobby({
+    status: 'disconnected',
+    statusDetail: 'Disconnected from server.',
+    peers: [],
+  });
 }
 
 let debugOverlay: DebugOverlay
@@ -306,6 +373,12 @@ const engine = new Engine(app, {
         const isNewSnapshot = snap.tick !== lastSnapshotTick;
         if (isNewSnapshot) {
           lastSnapshotTick = snap.tick;
+          if (useGameStore.getState().screen === 'LOBBY') {
+            const peers = snap.ships
+              .filter((s) => s.id !== netClient.playerId)
+              .map((s) => ({ id: s.id, name: s.name, shipClass: s.shipClass }));
+            useGameStore.getState().updateLobby({ peers });
+          }
           const clientSimTime = envSim.simTime;
           applyAuthoritativeEnvironmentSnapshot(envSim, wind, snap.env);
           const timeDiff = snap.env.timestamp - clientSimTime;
@@ -930,9 +1003,23 @@ input.onPress('KeyB', () => {
   gameBus.emit('ui:toggleDrydock', next);
 });
 
+gameBus.on('ui:connectLobby', (url) => {
+  connectToMultiplayer(url);
+});
+
+gameBus.on('ui:disconnectLobby', () => {
+  disconnectFromMultiplayer();
+});
+
 gameBus.on('ui:setSail', ({ mode }) => {
   audio.unlock();
   engine.paused = false;
+
+  const st = useGameStore.getState();
+  if (mode === 'multiplayer' && !netClient.connected) {
+    connectToMultiplayer(st.lobby.serverUrl);
+  }
+
   if (mode === 'new' && !isMultiplayer) {
     shipSim.x = 0;
     shipSim.z = 0;
@@ -1024,6 +1111,30 @@ gameBus.on('ui:selectShip', (shipId) => {
   const price = SHIP_PRICES[shipId];
   if (!owned && prof.bankedGold < price) return;
 
+  const token = store.auth.token;
+  if (token) {
+    void apiBuyOrSelectShip(token, shipId)
+      .then((serverProf) => {
+        useGameStore.getState().applyServerProfile(serverProf);
+        applySavedUpgradesToPlayer();
+        gameBus.emit('ui:notify', {
+          dedupeKey: `ship:select:${shipId}`,
+          category: 'success',
+          title: owned ? 'VESSEL COMMANDED' : 'VESSEL COMMISSIONED',
+          detail: `Now commanding ${SHIP_SPECS[shipId].name}.`,
+        });
+      })
+      .catch((err) => {
+        gameBus.emit('ui:notify', {
+          dedupeKey: 'ship:select:err',
+          category: 'critical',
+          title: 'DRY-DOCK ERROR',
+          detail: err instanceof Error ? err.message : 'Unable to update vessel.',
+        });
+      });
+    return;
+  }
+
   store.updateProfile((p) => ({
     ...p,
     bankedGold: owned ? p.bankedGold : p.bankedGold - price,
@@ -1047,6 +1158,30 @@ gameBus.on('ui:buyUpgrade', (cat) => {
   const next = UPGRADE_TIERS[cat][tier + 1];
   if (!next || prof.bankedGold < next.cost) return;
 
+  const token = store.auth.token;
+  if (token) {
+    void apiBuyUpgrade(token, cat)
+      .then((serverProf) => {
+        useGameStore.getState().applyServerProfile(serverProf);
+        applySavedUpgradesToPlayer();
+        gameBus.emit('ui:notify', {
+          dedupeKey: `upgrade:${cat}`,
+          category: 'success',
+          title: 'UPGRADE INSTALLED',
+          detail: `${next.name} (${next.bonus})`,
+        });
+      })
+      .catch((err) => {
+        gameBus.emit('ui:notify', {
+          dedupeKey: 'upgrade:err',
+          category: 'critical',
+          title: 'UPGRADE FAILED',
+          detail: err instanceof Error ? err.message : 'Unable to purchase upgrade.',
+        });
+      });
+    return;
+  }
+
   store.updateProfile((p) => ({
     ...p,
     bankedGold: p.bankedGold - next.cost,
@@ -1060,6 +1195,22 @@ gameBus.on('ui:buyUpgrade', (cat) => {
     detail: `${next.name} (${next.bonus})`,
   });
 });
+
+const savedToken = useGameStore.getState().auth.token;
+if (savedToken) {
+  void fetchMyProfile(savedToken)
+    .then((serverProf) => {
+      useGameStore.getState().applyServerProfile(serverProf);
+      applySavedUpgradesToPlayer();
+    })
+    .catch(() => {
+      useGameStore.getState().logout();
+    });
+}
+
+if (isMultiplayer) {
+  connectToMultiplayer(shardFromUrl ?? useGameStore.getState().lobby.serverUrl);
+}
 
 engine.start()
 mountGameUI()

@@ -20,9 +20,10 @@ type CabinDrawer = 'none' | 'log' | 'settings';
 
 const NAV_ACTIONS = [
   { id: 'continue', label: 'Continue Voyage', sub: 'Resume charted waters' },
-  { id: 'new', label: 'New Voyage', sub: 'Fresh ledger at Port Haven' },
+  { id: 'new', label: 'New Voyage', sub: 'Fresh solo archipelago' },
+  { id: 'multiplayer', label: 'Sail Multiplayer', sub: 'Join live sea shard now' },
   { id: 'shipyard', label: 'Shipyard', sub: 'Commission & refit vessels' },
-  { id: 'lobby', label: 'Voyage Table', sub: 'Multiplayer & fleet prep' },
+  { id: 'lobby', label: 'Voyage Table', sub: 'Account, roster & invite' },
   { id: 'log', label: "Captain's Log", sub: 'Voyage notes & codex' },
   { id: 'settings', label: 'Settings', sub: 'Rigging & sea acoustics' },
 ] as const;
@@ -62,6 +63,8 @@ export function MainMenuView() {
     } else if (id === 'new') {
       resetProfileForNewVoyage();
       gameBus.emit('ui:setSail', { mode: 'new' });
+    } else if (id === 'multiplayer') {
+      gameBus.emit('ui:setSail', { mode: 'multiplayer' });
     } else if (id === 'shipyard') {
       gameBus.emit('ui:setScreen', 'SHIPYARD');
     } else if (id === 'lobby') {

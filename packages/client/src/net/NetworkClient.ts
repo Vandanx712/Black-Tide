@@ -26,6 +26,22 @@ export interface PendingInput {
     toggleAnchor?: boolean;
 }
 
+export function normalizeWsUrl(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('https://')) return `wss://${trimmed.slice('https://'.length)}`;
+    if (trimmed.startsWith('http://')) return `ws://${trimmed.slice('http://'.length)}`;
+    if (trimmed.startsWith('wss://') || trimmed.startsWith('ws://')) return trimmed;
+    const isLocal = trimmed.startsWith('localhost') || trimmed.startsWith('127.0.0.1');
+    return `${isLocal ? 'ws://' : 'wss://'}${trimmed}`;
+}
+
+export interface NetworkCallbacks {
+    onWelcome?: (playerId: string, worldSeed: number) => void;
+    onError?: (message: string) => void;
+    onClose?: () => void;
+}
+
 export class NetworkClient {
     private ws: WebSocket | null = null;
     private seq = 0;
@@ -42,44 +58,70 @@ export class NetworkClient {
     public pendingInputs: PendingInput[] = [];
     public pendingCount = 0;
 
-    public connect(url: string, name: string, shipClass: ShipClassId): void {
-        if (this.ws) this.ws.close()
+    public connect(
+        url: string,
+        name: string,
+        shipClass: ShipClassId,
+        token?: string | null,
+        callbacks?: NetworkCallbacks
+    ): void {
+        if (this.ws) {
+            this.ws.close();
+            this.ws = null;
+        }
+        this.seq = 0;
+        this.latestSnapshot = null;
+        this.pendingInputs = [];
+        this.pendingCount = 0;
 
         const ws = new WebSocket(url)
         ws.binaryType = "arraybuffer"
         this.ws = ws
 
         ws.addEventListener('open', () => {
-            this.connected = true
-            const join: JoinPacket = { type: "join", name, shipClass }
-            ws.send(encodePacket(join))
+            if (this.ws !== ws) return;
+            this.connected = true;
+            const join: JoinPacket = {
+                type: 'join',
+                name,
+                shipClass,
+                ...(token ? { token } : {}),
+            };
+            ws.send(encodePacket(join));
         })
 
         ws.addEventListener('message', (ev) => {
+            if (this.ws !== ws) return;
             try {
-                const pkt = (ev.data instanceof ArrayBuffer ? decodePacket(ev.data):JSON.parse(String(ev.data))) as ServerPacket
+                const pkt = (ev.data instanceof ArrayBuffer ? decodePacket(ev.data) : JSON.parse(String(ev.data))) as ServerPacket
                 if (pkt.type === "welcome") {
                     this.playerId = pkt.playerId
                     this.worldSeed = pkt.worldSeed
                     console.log(`[Net] Joined as ${pkt.playerId} (seed ${pkt.worldSeed})`);
+                    callbacks?.onWelcome?.(pkt.playerId, pkt.worldSeed);
                 } else if (pkt.type === 'snapshot') {
                     if (!this.fakeLagEnabled) {
                         this.latestSnapshot = pkt;
                     } else if (Math.random() >= this.fakePacketLoss) {
                         const delay = Math.max(0, this.fakeOneWayMs + (Math.random() - 0.5) * 20);
-                        setTimeout(() => { this.latestSnapshot = pkt; }, delay);
+                        setTimeout(() => {
+                            if (this.ws === ws) this.latestSnapshot = pkt;
+                        }, delay);
                     }
                 } else if (pkt.type === 'error') {
                     console.warn('[Net] Server error:', pkt.message);
+                    callbacks?.onError?.(pkt.message);
                 }
             } catch (error) {
                 console.warn('[Net] Failed to parse server message', error);
             }
         })
         ws.addEventListener("close", () => {
+            if (this.ws !== ws) return;
             this.connected = false
             this.playerId = null
             console.log('[Net] Disconnected from server');
+            callbacks?.onClose?.();
         })
     }
 
@@ -141,6 +183,11 @@ export class NetworkClient {
     public dispose(): void {
         this.ws?.close();
         this.ws = null;
+        this.connected = false;
+        this.playerId = null;
+        this.latestSnapshot = null;
+        this.pendingInputs = [];
+        this.pendingCount = 0;
     }
 
 }

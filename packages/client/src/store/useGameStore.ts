@@ -7,6 +7,7 @@ import type {
   UpgradeCategory,
   WorldIslandInfo,
 } from '../engine/EventBus';
+import type { AuthUser, ServerCaptainProfile } from '../net/apiClient';
 import type { EnvironmentQualityLevel } from '../world/environment/QualitySettings';
 
 export interface SaveProfile {
@@ -29,14 +30,60 @@ export interface SaveProfile {
 
 export type ConnectionStatus = 'offline' | 'connecting' | 'connected' | 'disconnected' | 'unavailable';
 
+export function getDefaultWsUrl(): string {
+  if (typeof window === 'undefined') return 'ws://localhost:3001/ws';
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws`;
+}
+
+export interface LobbyPeerInfo {
+  id: string;
+  name: string;
+  shipClass: ShipClassId;
+}
+
 export interface MultiplayerLobbyState {
   status: ConnectionStatus;
   serverUrl: string;
   statusDetail: string;
   localReady: boolean;
+  peers: LobbyPeerInfo[];
 }
 
 const SAVE_KEY = 'black_tide_save_v1';
+const AUTH_KEY = 'black_tide_auth_v1';
+
+export interface AuthState {
+  token: string | null;
+  user: AuthUser | null;
+}
+
+function loadAuthState(): AuthState {
+  try {
+    const raw = localStorage.getItem(AUTH_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AuthState>;
+      if (typeof parsed.token === 'string' && parsed.user?.id && parsed.user?.username) {
+        return { token: parsed.token, user: parsed.user };
+      }
+    }
+  } catch {
+    // Ignore corrupted auth cache
+  }
+  return { token: null, user: null };
+}
+
+function persistAuthState(auth: AuthState): void {
+  try {
+    if (auth.token && auth.user) {
+      localStorage.setItem(AUTH_KEY, JSON.stringify(auth));
+    } else {
+      localStorage.removeItem(AUTH_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export const SHIP_PRICES: Record<ShipClassId, number> = {
   sloop: 0,
@@ -138,6 +185,7 @@ interface GameStoreState {
   drydockOpen: boolean;
   tabHidden: boolean;
   profile: SaveProfile;
+  auth: AuthState;
   lobby: MultiplayerLobbyState;
   setScreen: (screen: GameScreen) => void;
   setPauseTab: (tab: PauseTab) => void;
@@ -148,6 +196,9 @@ interface GameStoreState {
   updateProfile: (updater: (prev: SaveProfile) => SaveProfile) => void;
   resetProfileForNewVoyage: () => void;
   updateLobby: (patch: Partial<MultiplayerLobbyState>) => void;
+  setAuth: (token: string, user: AuthUser) => void;
+  logout: () => void;
+  applyServerProfile: (sp: ServerCaptainProfile) => void;
 }
 
 export const useGameStore = create<GameStoreState>((set) => ({
@@ -158,11 +209,13 @@ export const useGameStore = create<GameStoreState>((set) => ({
   drydockOpen: false,
   tabHidden: false,
   profile: loadSaveProfile(),
+  auth: loadAuthState(),
   lobby: {
     status: 'offline',
-    serverUrl: 'wss://localhost:8080',
+    serverUrl: getDefaultWsUrl(),
     statusDetail: 'No multiplayer server connected — local solo shard available.',
     localReady: false,
+    peers: [],
   },
   setScreen: (screen) => set({ screen }),
   setPauseTab: (pauseTab) => set({ pauseTab }),
@@ -195,4 +248,34 @@ export const useGameStore = create<GameStoreState>((set) => ({
     }),
   updateLobby: (patch) =>
     set((state) => ({ lobby: { ...state.lobby, ...patch } })),
+  setAuth: (token, user) =>
+    set(() => {
+      const next = { token, user };
+      persistAuthState(next);
+      return { auth: next };
+    }),
+  logout: () =>
+    set(() => {
+      const cleared = { token: null, user: null };
+      persistAuthState(cleared);
+      return { auth: cleared };
+    }),
+  applyServerProfile: (sp) =>
+    set((state) => {
+      const next: SaveProfile = {
+        ...state.profile,
+        captainName: state.auth.user?.username ?? state.profile.captainName,
+        bankedGold: sp.bankedGold,
+        shipClass: sp.shipClass,
+        shipName: getDefaultShipName(sp.shipClass),
+        unlockedShips: sp.unlockedShips.length > 0 ? sp.unlockedShips : ['sloop'],
+        upgrades: {
+          hull: sp.hullTier,
+          sails: sp.sailsTier,
+          cannons: sp.cannonsTier,
+        },
+      };
+      persistSaveProfile(next);
+      return { profile: next };
+    }),
 }));

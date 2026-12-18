@@ -4,6 +4,7 @@ import { ClientPacketSchema, decodePacket, encodePacket, type ServerPacket } fro
 import type { GameRoom } from '../GameRoom';
 import { verifyAuthToken } from '../security/Auth';
 import { TokenBucket } from '../security/RateLimiter';
+import { profileStore } from '../store';
 
 function sendError(ws: WebSocket, message: string): void {
     if (ws.readyState === ws.OPEN) {
@@ -55,6 +56,7 @@ export function attachWebSocketGateway(server: http.Server, room: GameRoom): Web
                 }
                 joining = true;
                 try {
+                    let authUserId: string | undefined;
                     if (packet.token) {
                         const claims = await verifyAuthToken(packet.token);
                         if (!claims) {
@@ -63,8 +65,13 @@ export function attachWebSocketGateway(server: http.Server, room: GameRoom): Web
                             return;
                         }
                         packet.name = claims.username;
+                        authUserId = claims.userId;
+                        const savedProfile = await profileStore.getByUserId(claims.userId);
+                        if (savedProfile) {
+                            packet.shipClass = savedProfile.shipClass;
+                        }
                     }
-                    const session = room.addPlayer(ws, packet);
+                    const session = room.addPlayer(ws, packet, authUserId);
                     playerId = session.id;
                     console.log(`[Server] ${session.name} (${session.id}) joined on ${packet.shipClass}`);
                 } finally {

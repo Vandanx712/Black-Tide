@@ -1,7 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { gameBus } from '../../engine/EventBus';
 import { SHIP_CARGO_CAPACITY, SHIP_SPECS, type ShipClassId } from '@black-tide/shared';
+import {
+  fetchLeaderboard,
+  fetchMyProfile,
+  loginCaptain,
+  registerCaptain,
+} from '../../net/apiClient';
 import { getShipLevel, SHIP_PRICES, useGameStore } from '../../store/useGameStore';
+import { normalizeWsUrl } from '../../net/NetworkClient';
 import {
   AnchorIconSvg,
   BrassRivetsOverlay,
@@ -15,22 +22,27 @@ import {
 export function LobbyView() {
   const screen = useGameStore((s) => s.screen);
   const profile = useGameStore((s) => s.profile);
+  const auth = useGameStore((s) => s.auth);
   const lobby = useGameStore((s) => s.lobby);
   const updateLobby = useGameStore((s) => s.updateLobby);
+  const setAuth = useGameStore((s) => s.setAuth);
+  const logout = useGameStore((s) => s.logout);
+  const applyServerProfile = useGameStore((s) => s.applyServerProfile);
 
   const [inviteCopied, setInviteCopied] = useState(false);
-  const wsRef = useRef<WebSocket | null>(null);
-  const timeoutRef = useRef<number | null>(null);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [leaderboard, setLeaderboard] = useState<Array<{ username: string; infamy: number }>>([]);
 
   useEffect(() => {
-    return () => {
-      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
-    };
-  }, []);
+    if (screen !== 'LOBBY') return;
+    void fetchLeaderboard()
+      .then(setLeaderboard)
+      .catch(() => {});
+  }, [screen]);
 
   if (screen !== 'LOBBY') return null;
 
@@ -38,88 +50,53 @@ export function LobbyView() {
   const activeSpec = SHIP_SPECS[profile.shipClass];
   const shipLevel = getShipLevel(profile.upgrades);
 
-  const cleanupSocket = (): void => {
-    if (timeoutRef.current !== null) {
-      window.clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
-    if (wsRef.current) {
-      wsRef.current.onopen = null;
-      wsRef.current.onerror = null;
-      wsRef.current.onclose = null;
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-  };
-
   const handleConnect = (): void => {
-    cleanupSocket();
-    const url = lobby.serverUrl.trim();
-    if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
+    const normalized = normalizeWsUrl(lobby.serverUrl);
+    if (!normalized.startsWith('ws://') && !normalized.startsWith('wss://')) {
       updateLobby({
         status: 'unavailable',
-        statusDetail: 'Invalid WebSocket URL (must start with ws:// or wss://).',
+        statusDetail: 'Invalid server URL (enter a ws://, wss://, or https:// host).',
       });
       return;
     }
-
-    updateLobby({ status: 'connecting', statusDetail: `Dialing ${url}...` });
-    try {
-      const ws = new WebSocket(url);
-      wsRef.current = ws;
-
-      timeoutRef.current = window.setTimeout(() => {
-        if (ws.readyState !== WebSocket.OPEN) {
-          cleanupSocket();
-          updateLobby({
-            status: 'unavailable',
-            statusDetail: 'Connection timed out — multiplayer shard server is not reachable.',
-          });
-        }
-      }, 2500);
-
-      ws.onopen = () => {
-        if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
-        updateLobby({
-          status: 'connected',
-          statusDetail: `Connected to ${url}.`,
-        });
-      };
-
-      ws.onerror = () => {
-        cleanupSocket();
-        updateLobby({
-          status: 'unavailable',
-          statusDetail: 'Multiplayer server unavailable (no WebSocket backend running).',
-        });
-      };
-
-      ws.onclose = () => {
-        cleanupSocket();
-        if (useGameStore.getState().lobby.status === 'connected') {
-          updateLobby({
-            status: 'disconnected',
-            statusDetail: 'Disconnected from multiplayer server.',
-          });
-        }
-      };
-    } catch {
-      updateLobby({
-        status: 'unavailable',
-        statusDetail: 'Unable to open WebSocket connection in this browser session.',
-      });
-    }
+    updateLobby({ serverUrl: normalized });
+    gameBus.emit('ui:connectLobby', normalized);
   };
 
   const handleCopyInvite = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(
-        `${window.location.origin}?shard=${encodeURIComponent(lobby.serverUrl)}`,
+        `${window.location.origin}/?mp=1&ws=${encodeURIComponent(lobby.serverUrl)}`,
       );
       setInviteCopied(true);
       window.setTimeout(() => setInviteCopied(false), 2000);
     } catch {
       setInviteCopied(false);
+    }
+  };
+
+  const handleAuthSubmit = async (e: FormEvent): Promise<void> => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      const res = authMode === 'register'
+        ? await registerCaptain(username.trim(), password)
+        : await loginCaptain(username.trim(), password);
+      setAuth(res.token, res.user);
+      const serverProfile = await fetchMyProfile(res.token);
+      applyServerProfile(serverProfile);
+      setPassword('');
+      gameBus.emit('ui:notify', {
+        dedupeKey: 'auth:signed-in',
+        category: 'success',
+        title: authMode === 'register' ? 'COMMISSION ISSUED' : 'WELCOME ABOARD',
+        detail: `Signed in as ${res.user.username} (${serverProfile.bankedGold.toLocaleString()} g).`,
+      });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed');
+    } finally {
+      setAuthLoading(false);
     }
   };
 
@@ -204,7 +181,7 @@ export function LobbyView() {
                     {profile.captainName} (You)
                   </div>
                   <div className="text-[11px] font-medium text-[#523B24]">
-                    {activeSpec.name} • Lv.{shipLevel} • Connected (Local)
+                    {activeSpec.name} • Lv.{shipLevel} • {lobby.status === 'connected' ? 'Online Shard' : 'Local'}
                   </div>
                 </div>
               </div>
@@ -222,10 +199,32 @@ export function LobbyView() {
               </div>
             </div>
 
-            {/* Honest Remote Billet Notice */}
-            <div className="mt-2.5 border border-dashed border-[#8A6430]/70 bg-[#1B120C]/75 px-3 py-2 text-[11px] leading-snug text-[#C9BA9E]">
-              Additional sailor billets remain vacant until a live WebSocket shard server is connected.
-            </div>
+            {/* Live Connected Remote Captains */}
+            {lobby.status === 'connected' ? (
+              lobby.peers.length > 0 ? (
+                <div className="mt-2.5 space-y-1.5">
+                  {lobby.peers.map((peer) => (
+                    <div
+                      key={peer.id}
+                      className="bt-parchment-sheet flex items-center justify-between px-3 py-1.5 text-[#24160A]"
+                    >
+                      <span className="font-pirate text-xs font-bold">{peer.name}</span>
+                      <span className="text-[11px] text-[#523B24]">
+                        {SHIP_SPECS[peer.shipClass].name} • Online
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-2.5 border border-dashed border-[#6DBFA8]/60 bg-[#1B120C]/75 px-3 py-2 text-[11px] leading-snug text-[#8EC7B9]">
+                  Connected to shard — waiting for other captains to join (or share Invite link).
+                </div>
+              )
+            ) : (
+              <div className="mt-2.5 border border-dashed border-[#8A6430]/70 bg-[#1B120C]/75 px-3 py-2 text-[11px] leading-snug text-[#C9BA9E]">
+                Connect below to see live sailors in the shard, or launch Solo immediately.
+              </div>
+            )}
 
             <div className="mt-3 flex min-w-0 items-center gap-2">
               <button
@@ -255,6 +254,108 @@ export function LobbyView() {
             </div>
           </section>
 
+          {/* Admiralty Account (Register / Login / Profile) */}
+          <section className="bt-wood-table relative min-w-0 p-4 text-xs">
+            <BrassRivetsOverlay />
+            <div className="flex items-center justify-between border-b border-[#6E4E28]/60 pb-2">
+              <h3 className="font-pirate text-sm font-bold tracking-wider text-[var(--bt-parchment)]">
+                Admiralty Ledger
+              </h3>
+              <span className="text-[10px] uppercase tracking-widest text-[var(--bt-gold-bright)]">
+                {auth.user ? 'Verified' : 'Guest'}
+              </span>
+            </div>
+
+            {auth.user ? (
+              <div className="mt-3 space-y-2">
+                <div className="bt-parchment-sheet flex items-center justify-between px-3 py-2 text-[#24160A]">
+                  <div>
+                    <div className="font-pirate text-xs font-bold">{auth.user.username}</div>
+                    <div className="text-[10px] text-[#5C4630]">
+                      PostgreSQL Vault • {profile.bankedGold.toLocaleString()} g
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={logout}
+                    className="bt-iron-btn px-2.5 py-1 text-[11px]"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleAuthSubmit} className="mt-3 space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => { setAuthMode('login'); setAuthError(null); }}
+                    className={authMode === 'login' ? 'bt-brass-btn py-1 font-pirate text-[11px] font-bold' : 'bt-plank-btn py-1 font-pirate text-[11px]'}
+                  >
+                    Login
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setAuthMode('register'); setAuthError(null); }}
+                    className={authMode === 'register' ? 'bt-brass-btn py-1 font-pirate text-[11px] font-bold' : 'bt-plank-btn py-1 font-pirate text-[11px]'}
+                  >
+                    Register
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={20}
+                  placeholder="Captain Username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="w-full border border-[#7E5B2A] bg-[#120D09] px-2.5 py-1.5 text-xs text-[var(--bt-text-primary)] outline-none focus:border-[var(--bt-gold-bright)]"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={128}
+                  placeholder="Passphrase (min 6 chars)"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full border border-[#7E5B2A] bg-[#120D09] px-2.5 py-1.5 text-xs text-[var(--bt-text-primary)] outline-none focus:border-[var(--bt-gold-bright)]"
+                />
+                {authError && (
+                  <p className="text-[11px] text-[#F0A092]">{authError}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="bt-brass-btn w-full py-1.5 font-pirate text-xs font-bold tracking-wider disabled:opacity-60"
+                >
+                  {authLoading
+                    ? 'Signing...'
+                    : authMode === 'register'
+                      ? 'Create Commission'
+                      : 'Sign In'}
+                </button>
+              </form>
+            )}
+
+            {leaderboard.length > 0 && (
+              <div className="mt-3 border-t border-[#6E4E28]/60 pt-2">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--bt-gold-bright)]">
+                  Top Infamy (Redis)
+                </div>
+                <ul className="mt-1 space-y-0.5 text-[11px] text-[#D8C7A8]">
+                  {leaderboard.slice(0, 5).map((row, idx) => (
+                    <li key={row.username} className="flex justify-between">
+                      <span>{idx + 1}. {row.username}</span>
+                      <span className="tabular-nums text-[var(--bt-gold-bright)]">{row.infamy}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+
           {/* Harbor Telegraph / Authoritative Server Link */}
           <section className="bt-wood-oak relative min-w-0 p-4 text-xs">
             <BrassRivetsOverlay />
@@ -275,13 +376,7 @@ export function LobbyView() {
               {lobby.status === 'connected' ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    cleanupSocket();
-                    updateLobby({
-                      status: 'disconnected',
-                      statusDetail: 'Disconnected from server.',
-                    });
-                  }}
+                  onClick={() => gameBus.emit('ui:disconnectLobby', undefined)}
                   className="bt-iron-btn shrink-0 px-3 py-1.5 text-xs"
                 >
                   Disconnect

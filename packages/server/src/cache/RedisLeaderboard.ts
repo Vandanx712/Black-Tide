@@ -1,7 +1,7 @@
 import Redis from "ioredis";
 
 
-const KEY = 'blacktide:leaderboard"infamy'
+const KEY = 'blacktide:leaderboard:infamy'
 
 export class RedisLeaderboard {
     private readonly redis: Redis | null

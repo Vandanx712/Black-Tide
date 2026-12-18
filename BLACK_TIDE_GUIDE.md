@@ -323,7 +323,7 @@ Black-Tide/
   - *Tips:* Because `src/sim/` never imported `three` or `window`, moving it to `packages/shared` takes minutes! Test server ticks deterministically with headless unit tests before connecting two browser tabs.
   - *Build:* Live multiplayer sea battles across two browser tabs with server-authoritative hits, wind, waves, and loot.
 
-- [ ] **Lesson 12 — Pro Netcode, Anti-Cheat Security & PostgreSQL Persistence**
+- [x] **Lesson 12 — Pro Netcode, Anti-Cheat Security & PostgreSQL Persistence**
   - *Learn:* Client-Side Prediction & Server Reconciliation (`lastProcessedSeq`), `100ms` Entity Interpolation buffer for remote ships, artificial latency/packet-loss simulator, `msgpackr` binary packets, **Server Fog-of-War Culling** in storms/fog, and Drizzle ORM (PostgreSQL) + Redis persistence.
   - *Tips:* Always build a **"Fake 150ms Ping + 5% Packet Loss" toggle** in `lil-gui`! If your ship steers smoothly and remote ships don't teleport under fake lag, your netcode is genuinely production-grade.
   - *Build:* Smooth lag-tolerant multiplayer, saved player Gold/Loadouts/Infamy, and match leaderboards.

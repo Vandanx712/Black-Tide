@@ -114,7 +114,9 @@ export interface EngineEvents {
   'world:init': WorldIslandInfo[];
   'hud:snapshot': HudSnapshot;
   'ui:notify': NotificationPayload;
-  'ui:setSail': { mode: 'continue' | 'new' };
+  'ui:setSail': { mode: 'continue' | 'new' | 'multiplayer' };
+  'ui:connectLobby': string;
+  'ui:disconnectLobby': void;
   'ui:setScreen': GameScreen;
   'ui:openPauseTab': PauseTab;
   'ui:toggleDrydock': boolean;
