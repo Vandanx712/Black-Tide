@@ -60,7 +60,15 @@ export interface PoolMetrics {
 export interface CombatEventCallbacks {
     onMuzzleFire?: (x: number, y: number, z: number, dirX: number, dirZ: number) => void;
     onWaterSplash?: (x: number, z: number) => void;
-    onHullHit?: (x: number, y: number, z: number, ammo: AmmoType, region: HitRegion) => void;
+    onHullHit?: (
+        x: number,
+        y: number,
+        z: number,
+        ammo: AmmoType,
+        region: HitRegion,
+        targetId?: string,
+        attackerId?: string
+    ) => void;
 }
 
 export const GRAVITY = 9.81;
@@ -449,7 +457,15 @@ function stepProjectilesSubstep(
             const hitX = prevX + segWorldDx * bestT;
             const hitY = prevY + segWorldDy * bestT;
             const hitZ = prevZ + segWorldDz * bestT;
-            events?.onHullHit?.(hitX, hitY, hitZ, p.ammoType, bestRegion);
+            events?.onHullHit?.(
+                hitX,
+                hitY,
+                hitZ,
+                p.ammoType,
+                bestRegion,
+                bestTarget.combat.id,
+                p.ownerId
+            );
             releaseProjectile(pool, i);
             continue;
         }

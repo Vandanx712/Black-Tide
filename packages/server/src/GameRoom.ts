@@ -26,6 +26,7 @@ import {
     updateWaveDefinitions,
     encodePacket,
     type AuthoritativeEnvironmentSnapshot,
+    type CombatEventCallbacks,
     type CombatTarget,
     type FloatingChest,
     type InputPacket,
@@ -38,9 +39,11 @@ import {
     type ShipCombatState,
     type ShipSimState,
 } from '@black-tide/shared';
+import { leaderboard, profileStore } from './store';
 
 interface PlayerSession {
     id: string;
+    userId?: string;
     name: string;
     socket: WebSocket;
     ship: ShipSimState;
@@ -49,6 +52,8 @@ interface PlayerSession {
     latestSteer: number;
     lastProcessedSeq: number;
     queuedInputs: InputPacket[];
+    lastHitById: string | null;
+    sinkRewarded: boolean;
 }
 
 export class GameRoom {
@@ -77,6 +82,14 @@ export class GameRoom {
         timestamp: 0,
     };
 
+    private readonly combatEvents: CombatEventCallbacks = {
+        onHullHit: (_x, _y, _z, _ammo, _region, targetId, attackerId) => {
+            if (!targetId || !attackerId || targetId === attackerId) return;
+            const victim = this.players.get(targetId);
+            if (victim) victim.lastHitById = attackerId;
+        },
+    };
+
     public start(): void {
         if (this.timer) return
         this.nextTickAt = performance.now() + SERVER_TICK_MS
@@ -100,7 +113,7 @@ export class GameRoom {
         }
     }
 
-    public addPlayer(socket: WebSocket, join: JoinPacket): PlayerSession {
+    public addPlayer(socket: WebSocket, join: JoinPacket, userId?: string): PlayerSession {
         const id = `p-${this.nextPlayerNum++}`;
         const ship = createShipSimState(join.shipClass);
 
@@ -111,6 +124,7 @@ export class GameRoom {
 
         const session: PlayerSession = {
             id,
+            userId,
             name: join.name,
             socket,
             ship,
@@ -119,6 +133,8 @@ export class GameRoom {
             latestSteer: 0,
             lastProcessedSeq: 0,
             queuedInputs: [],
+            lastHitById: null,
+            sinkRewarded: false,
         }
 
         this.players.set(id, session)
@@ -150,7 +166,9 @@ export class GameRoom {
         this.tick++
 
         const targets: CombatTarget[] = []
+        const sessions: PlayerSession[] = []
         for (const p of this.players.values()) {
+            sessions.push(p)
             targets.push({ ship: p.ship, combat: p.combat, y: p.buoyancy.y })
         }
 
@@ -158,7 +176,8 @@ export class GameRoom {
             stepEnvironmentSimulation(this.env, this.wind, SIM_FIXED_DT)
             updateWaveDefinitions(this.waves, this.wind.angleRad, this.wind.strength, this.env.stormIntensity)
 
-            for (const p of this.players.values()) {
+            for (let idx = 0; idx < sessions.length; idx++) {
+                const p = sessions[idx];
                 const spec = SHIP_SPECS[p.ship.shipClass];
                 const sailRatio = p.combat.sailHp / spec.maxSailHp;
                 const pkt = p.queuedInputs.shift();
@@ -196,6 +215,7 @@ export class GameRoom {
                     this.waves,
                     extraDraft
                 );
+                targets[idx].y = p.buoyancy.y;
             }
 
             for (let i = 0; i < targets.length; i++) {
@@ -204,8 +224,21 @@ export class GameRoom {
                 }
             }
 
-            stepCombatSimulation(this.projectilePool, targets, SIM_FIXED_DT)
+            stepCombatSimulation(this.projectilePool, targets, SIM_FIXED_DT, this.combatEvents)
             stepFloatingChests(this.chests, SIM_FIXED_DT)
+
+            for (const p of sessions) {
+                if (p.combat.sunk && !p.sinkRewarded) {
+                    p.sinkRewarded = true;
+                    const killer = p.lastHitById ? this.players.get(p.lastHitById) : undefined;
+                    if (killer) {
+                        if (killer.userId) {
+                            void profileStore.bankPlunder(killer.userId, 150, 25);
+                        }
+                        void leaderboard.addInfamy(killer.name, 25);
+                    }
+                }
+            }
         }
         if (this.players.size > 0) {
             this.broadcastSnapshot()
