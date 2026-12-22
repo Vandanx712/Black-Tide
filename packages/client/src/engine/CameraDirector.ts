@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { getWaveHeightAt, type WaveDefinition } from '@black-tide/shared';
 
 export type CameraPreset = 'TACTICAL' | 'HULL';
-export type CameraMode = CameraPreset | 'CUTSCENE' | 'DRYDOCK' | 'LOBBY';
+export type CameraMode = CameraPreset | 'CUTSCENE' | 'DRYDOCK' | 'LOBBY' | 'DEATH_ORBIT';
 
 interface PresetSpec {
     distance: number;
@@ -37,6 +37,8 @@ export class CameraDirector {
     private currentPitch = PRESETS.TACTICAL.pitch;
     private currentLookAhead = PRESETS.TACTICAL.lookAhead;
     private currentLookHeight = PRESETS.TACTICAL.lookHeight;
+    private currentFov = 55;
+    private speedMs = 0;
 
     private drydockAngle = 0.7;
 
@@ -100,6 +102,10 @@ export class CameraDirector {
 
     public addTrauma(amount: number): void {
         this.trauma = Math.min(1, this.trauma + amount);
+    }
+
+    public setSpeedMs(speedMs: number): void {
+        this.speedMs = Math.max(0, speedMs);
     }
 
     /** Plays sweeping intro flyover and settles directly into the active preset */
@@ -175,11 +181,11 @@ export class CameraDirector {
                 this.orbitPitchOffset = 0;
                 this.onCutsceneToggle?.(false);
             }
-        } else if (this.mode === 'DRYDOCK' || this.mode === 'LOBBY') {
+        } else if (this.mode === 'DRYDOCK' || this.mode === 'LOBBY' || this.mode === "DEATH_ORBIT") {
             const isLobby = this.mode === 'LOBBY';
             this.drydockAngle += dt * (isLobby ? 0.14 : 0.28);
-            const dist = isLobby ? 32 : 26;
-            const pitch = isLobby ? 0.25 : 0.34;
+            const dist = isLobby ? 32 : 38;
+            const pitch = isLobby ? 0.25 : 0.42;
             const horiz = Math.cos(pitch) * dist;
             this.desiredPos.set(
                 shipX + Math.sin(shipYaw + this.drydockAngle) * horiz,
@@ -197,10 +203,11 @@ export class CameraDirector {
         else {
             const spec = PRESETS[this.preset];
             const blend = 1 - Math.exp(-6.5 * dt);
+            const speedRatio = Math.min(1, this.speedMs / 15);
 
-            this.currentDistance = lerp(this.currentDistance, spec.distance, blend);
+            this.currentDistance = lerp(this.currentDistance, spec.distance + speedRatio * 4.5, blend);
             this.currentPitch = lerp(this.currentPitch, spec.pitch, blend);
-            this.currentLookAhead = lerp(this.currentLookAhead, spec.lookAhead, blend);
+            this.currentLookAhead = lerp(this.currentLookAhead, spec.lookAhead + speedRatio * 2.2, blend);
             this.currentLookHeight = lerp(this.currentLookHeight, spec.lookHeight, blend);
 
             const pitch = THREE.MathUtils.clamp(this.currentPitch + this.orbitPitchOffset, 0.12, 1.32);
@@ -232,6 +239,15 @@ export class CameraDirector {
 
         this.camera.position.copy(this.smoothedPos);
         this.camera.lookAt(this.smoothedTarget);
+
+        // Subtle dynamic FOV sense of speed while actively sailing
+        const activeSailing = this.mode === 'TACTICAL' || this.mode === 'HULL';
+        const targetFov = activeSailing ? 55 + Math.min(1, this.speedMs / 15) * 6.0 : 55;
+        this.currentFov = lerp(this.currentFov, targetFov, 1 - Math.exp(-4.0 * dt));
+        if (Math.abs(this.camera.fov - this.currentFov) > 0.02) {
+            this.camera.fov = this.currentFov;
+            this.camera.updateProjectionMatrix();
+        }
 
         this.shakeTime += dt;
         if (this.trauma > 0) {
@@ -286,6 +302,30 @@ export class CameraDirector {
         } else if (this.mode === 'LOBBY') {
             this.mode = this.preset;
         }
+    }
+
+    public setDeathMode(active: boolean): void {
+        if (active) {
+            this.drydockAngle = 0.5;
+            this.mode = 'DEATH_ORBIT';
+        } else if (this.mode === 'DEATH_ORBIT') {
+            this.mode = this.preset;
+        }
+    }
+
+    public snapTo(shipX: number, shipY: number, shipZ: number, shipYaw: number): void {
+        const spec = PRESETS[this.preset];
+        const horiz = Math.cos(spec.pitch) * spec.distance;
+        this.smoothedPos.set(
+            shipX + Math.sin(shipYaw) * horiz,
+            shipY + Math.sin(spec.pitch) * spec.distance,
+            shipZ + Math.cos(shipYaw) * horiz
+        );
+        this.smoothedTarget.set(
+            shipX - Math.sin(shipYaw) * spec.lookAhead,
+            shipY + spec.lookHeight,
+            shipZ - Math.cos(shipYaw) * spec.lookAhead
+        );
     }
 
     public dispose(): void {

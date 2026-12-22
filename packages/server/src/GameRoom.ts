@@ -38,6 +38,14 @@ import {
     type ShipBuoyancyState,
     type ShipCombatState,
     type ShipSimState,
+    type PlayerCargoState,
+    type ShipLifeState,
+    createPlayerCargoState,
+    extractAtPort,
+    tryHarpoonChests,
+    dropPlayerCargoOnSink,
+    spawnLootFromShip,
+    pickSafeRespawnPort,
 } from '@black-tide/shared';
 import { leaderboard, profileStore } from './store';
 
@@ -49,13 +57,16 @@ interface PlayerSession {
     ship: ShipSimState;
     buoyancy: ShipBuoyancyState;
     combat: ShipCombatState;
+    cargo: PlayerCargoState;
+    lifeState: ShipLifeState;
+    respawnTimerSec: number;
+    sunkBy?: string;
     latestSteer: number;
     lastProcessedSeq: number;
     queuedInputs: InputPacket[];
     lastHitById: string | null;
     sinkRewarded: boolean;
 }
-
 export class GameRoom {
     public readonly worldSeed = 1715;
     public readonly world = createArchipelago(this.worldSeed);
@@ -135,6 +146,9 @@ export class GameRoom {
             queuedInputs: [],
             lastHitById: null,
             sinkRewarded: false,
+            cargo: createPlayerCargoState(),
+            lifeState: "alive",
+            respawnTimerSec: 0
         }
 
         this.players.set(id, session)
@@ -183,22 +197,34 @@ export class GameRoom {
                 const pkt = p.queuedInputs.shift();
                 if (pkt) {
                     p.lastProcessedSeq = pkt.seq;
-                    p.latestSteer = pkt.steer;
-                    if (pkt.sailDelta === 1 || pkt.sailDelta === -1) stepSailLevel(p.ship, pkt.sailDelta);
-                    if (pkt.toggleAnchor) toggleAnchor(p.ship);
-                    if (pkt.ammoType) p.combat.selectedAmmo = pkt.ammoType;
-                    if (pkt.repair) triggerEmergencyRepair(p.ship, p.combat);
-                    if (pkt.fireSide === -1 || pkt.fireSide === 1) {
-                        fireBroadside(p.ship, p.combat, pkt.fireSide, p.buoyancy.roll, p.buoyancy.y, this.projectilePool);
+                    if (p.lifeState === 'alive') {
+                        p.latestSteer = pkt.steer;
+                        if (pkt.sailDelta === 1 || pkt.sailDelta === -1) stepSailLevel(p.ship, pkt.sailDelta);
+                        if (pkt.toggleAnchor) toggleAnchor(p.ship);
+                        if (pkt.ammoType) p.combat.selectedAmmo = pkt.ammoType;
+                        if (pkt.repair) triggerEmergencyRepair(p.ship, p.combat);
+                        if (pkt.fireSide === -1 || pkt.fireSide === 1) {
+                            fireBroadside(p.ship, p.combat, pkt.fireSide, p.buoyancy.roll, p.buoyancy.y, this.projectilePool);
+                        }
+                        if (pkt.harpoon) {
+                            const port = this.findPortNear(p.ship.x, p.ship.z);
+                            if (port) {
+                                const banked = extractAtPort(p.cargo, port.name);
+                                if (banked > 0 && p.userId) {
+                                    void profileStore.bankPlunder(p.userId, banked, Math.round(banked / 10));
+                                }
+                            } else {
+                                tryHarpoonChests(p.cargo, this.chests, p.ship.x, p.ship.z, p.ship.shipClass);
+                            }
+                        }
                     }
                 }
-
                 stepShipPhysics(
                     p.ship,
-                    { steer: p.combat.sunk ? 0 : p.latestSteer },
+                    { steer: p.lifeState === 'alive' ? p.latestSteer : 0 },
                     this.wind,
                     SIM_FIXED_DT,
-                    p.combat.floodWaterKg,
+                    p.combat.floodWaterKg + p.cargo.carriedMassKg,
                     sailRatio,
                     this.world
                 );
@@ -220,22 +246,50 @@ export class GameRoom {
 
             for (let i = 0; i < targets.length; i++) {
                 for (let j = i + 1; j < targets.length; j++) {
-                    resolveShipRamming(targets[i], targets[j]);
+                    resolveShipRamming(targets[i], targets[j], (victimId, attackerId) => {
+                        if (victimId === attackerId) return
+                        const victim = this.players.get(victimId)
+                        if (victim) victim.lastHitById = attackerId
+                    });
                 }
             }
 
             stepCombatSimulation(this.projectilePool, targets, SIM_FIXED_DT, this.combatEvents)
             stepFloatingChests(this.chests, SIM_FIXED_DT)
+            for (let idx = 0; idx < sessions.length; idx++) {
+                const p = sessions[idx];
 
-            for (const p of sessions) {
-                if (p.combat.sunk && !p.sinkRewarded) {
-                    p.sinkRewarded = true;
+                if (p.lifeState === 'alive' && p.combat.sunk) {
+                    p.lifeState = 'sinking';
+                    p.respawnTimerSec = 6.0;
+                    p.ship.sailLevel = 0;
+                    p.latestSteer = 0;
+                    p.queuedInputs.length = 0;
+
                     const killer = p.lastHitById ? this.players.get(p.lastHitById) : undefined;
-                    if (killer) {
-                        if (killer.userId) {
-                            void profileStore.bankPlunder(killer.userId, 150, 25);
+                    p.sunkBy = killer?.name;
+
+                    if (!p.sinkRewarded) {
+                        p.sinkRewarded = true;
+                        const dropped = dropPlayerCargoOnSink(p.cargo, this.chests, p.ship.x, p.ship.z);
+                        if (dropped === 0) {
+                            spawnLootFromShip(this.chests, p.ship.x, p.ship.z, 1, 80);
                         }
-                        void leaderboard.addInfamy(killer.name, 25);
+                        if (killer) {
+                            if (killer.userId) void profileStore.bankPlunder(killer.userId, 150, 25);
+                            void leaderboard.addInfamy(killer.name, 25);
+                        }
+                    }
+                } else if (p.lifeState === 'sinking') {
+                    p.respawnTimerSec = Math.max(0, p.respawnTimerSec - SIM_FIXED_DT);
+                    if (p.combat.sinkProgress >= 1) {
+                        p.lifeState = 'dead';
+                    }
+                } else if (p.lifeState === 'dead') {
+                    p.respawnTimerSec = Math.max(0, p.respawnTimerSec - SIM_FIXED_DT);
+                    if (p.respawnTimerSec <= 0) {
+                        this.respawnPlayer(p, sessions);
+                        targets[idx].y = p.buoyancy.y;
                     }
                 }
             }
@@ -274,6 +328,10 @@ export class GameRoom {
                 sunk: p.combat.sunk,
                 ammoType: p.combat.selectedAmmo,
                 lastProcessedSeq: p.lastProcessedSeq,
+                lifeState: p.lifeState,
+                respawnSec: p.respawnTimerSec,
+                spawnProtectionSec: p.combat.spawnProtectionSec,
+                sunkBy: p.sunkBy
             });
         }
 
@@ -344,6 +402,60 @@ export class GameRoom {
             );
         }
     }
+
+    private respawnPlayer(p: PlayerSession, allSessions: readonly PlayerSession[]): void {
+        const threats: Array<{ x: number; z: number }> = [];
+        for (const other of allSessions) {
+            if (other.id !== p.id && other.lifeState === 'alive') {
+                threats.push({ x: other.ship.x, z: other.ship.z });
+            }
+        }
+        const spawn = pickSafeRespawnPort(this.world, threats);
+        const spec = SHIP_SPECS[p.ship.shipClass];
+
+        p.ship.x = spawn.x;
+        p.ship.z = spawn.z;
+        p.ship.yaw = spawn.yaw;
+        p.ship.vx = 0;
+        p.ship.vz = 0;
+        p.ship.angularVel = 0;
+        p.ship.sailLevel = 0.5;
+        p.ship.rudderAngle = 0;
+        p.ship.anchorDropped = false;
+        p.ship.anchorRaising = false;
+        p.ship.anchorRaiseProgress = 0;
+
+        p.combat.hullHp = spec.maxHullHp;
+        p.combat.sailHp = spec.maxSailHp;
+        p.combat.floodWaterKg = 0;
+        p.combat.leakRateKgPerSec = 0;
+        p.combat.portCooldown = 0;
+        p.combat.starboardCooldown = 0;
+        p.combat.grapeshotSlowTimer = 0;
+        p.combat.repairCooldown = 0;
+        p.combat.timber = 6;
+        p.combat.sunk = false;
+        p.combat.sinkProgress = 0;
+        p.combat.spawnProtectionSec = 5.0;
+
+        p.buoyancy = createShipBuoyancyState();
+        p.lifeState = 'alive';
+        p.respawnTimerSec = 0;
+        p.sunkBy = undefined;
+        p.lastHitById = null;
+        p.sinkRewarded = false;
+        p.queuedInputs.length = 0;
+    }
+
+    private findPortNear(x: number, z: number) {
+        for (const isl of this.world.islands) {
+            if (isl.hasPort && Math.hypot(x - isl.portX, z - isl.portZ) <= isl.portDockRadius) {
+                return isl;
+            }
+        }
+        return null;
+    }
+
 
     private send(socket: WebSocket, packet: ServerPacket): void {
         if (socket.readyState === socket.OPEN) {
