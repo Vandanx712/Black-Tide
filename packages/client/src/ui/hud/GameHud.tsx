@@ -9,6 +9,7 @@ import {
 } from '../components/NauticalArt';
 import { TacticalMinimap } from '../TacticalMinimap';
 import { WindCompass } from '../WindCompass';
+import { DeathOverlay } from './DeathOverlay';
 
 function formatWatchTime(timeOfDay: number): string {
   const totalMins = Math.floor(timeOfDay * 24 * 60);
@@ -32,9 +33,16 @@ export function GameHud() {
   const stbdReady = stbdReadyRatio >= 0.999;
   const shipSpecName = SHIP_SPECS[s.shipClass].name;
   const activeAmmoName = AMMO_SPECS[s.selectedAmmo].name;
+  const isDead = s.lifeState !== 'alive';
 
   return (
     <div id="game-hud" className="pointer-events-none fixed inset-0 z-10 select-none">
+      {/* Live HUD dimmed when vessel is lost */}
+      <div
+        className={`transition-opacity duration-500 ${
+          isDead ? 'opacity-25' : 'opacity-100'
+        }`}
+      >
       {/* TOP LEFT: Wooden Ship Identification Plaque + Brass Menu Tabs */}
       <div className="absolute left-20 top-2.5 flex flex-col items-start gap-1.5">
         <div className="pointer-events-auto flex items-center gap-1.5">
@@ -77,6 +85,18 @@ export function GameHud() {
           windStrength={s.windStrength}
           pointOfSailFactor={s.pointOfSailFactor}
         />
+
+        {s.spawnProtectionSec > 0 && s.lifeState === 'alive' && (
+          <div className="bt-brass-plate min-w-[210px] px-3.5 py-1.5 text-center text-[11px] font-bold tracking-wider">
+            <div>SAFE HARBOR SHIELD • {s.spawnProtectionSec.toFixed(1)}s</div>
+            <div className="bt-gauge-track mt-1 h-1">
+              <div
+                className="bt-gauge-fill bg-emerald-300 transition-transform duration-100 ease-linear"
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, s.spawnProtectionSec / 5))})` }}
+              />
+            </div>
+          </div>
+        )}
 
         {s.inSafeZone && (
           <div className="bt-brass-plate pointer-events-auto flex items-center gap-2.5 px-3.5 py-1 text-[11px] font-bold">
@@ -167,9 +187,8 @@ export function GameHud() {
           </div>
           <div className="bt-gauge-track mt-1">
             <div
-              className={`bt-gauge-fill ${
-                hullRatio < 0.28 ? 'bg-[var(--bt-critical-bright)]' : 'bg-[#557B72]'
-              }`}
+              className={`bt-gauge-fill ${hullRatio < 0.28 ? 'bg-[var(--bt-critical-bright)]' : 'bg-[#557B72]'
+                }`}
               style={{ transform: `scaleX(${hullRatio})` }}
             />
           </div>
@@ -288,6 +307,15 @@ export function GameHud() {
           ))}
         </div>
       </div>
+      </div>
+
+      {isDead && (
+        <DeathOverlay
+          lifeState={s.lifeState as 'sinking' | 'dead'}
+          respawnSec={s.respawnSec}
+          sunkBy={s.sunkBy}
+        />
+      )}
     </div>
   );
 }

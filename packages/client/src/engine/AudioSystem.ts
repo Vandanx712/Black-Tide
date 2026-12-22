@@ -85,6 +85,7 @@ export class AudioSystem {
   private rainBedGain: GainNode | null = null;
 
   private creakCooldown = 0;
+  private submergedMuffle = false;
 
   // Zero-alloc scratch vectors for listener sync & spatial distance
   private readonly camForward = new THREE.Vector3();
@@ -967,6 +968,113 @@ export class AudioSystem {
     });
   }
 
+  public setSubmergedMuffle(active: boolean): void {
+    this.submergedMuffle = active;
+  }
+
+
+  public playShipSunk(): void {
+    if (!this.unlocked || this.disposed) return;
+    const now = this.ctx.currentTime;
+    const outGain = this.ctx.createGain();
+    outGain.gain.value = 0.75;
+    outGain.connect(this.sfxGain);
+
+    // 1. Deep hull snap / water surge (low-passed brown noise)                                                                                                            
+    const rumble = this.ctx.createBufferSource();
+    rumble.buffer = this.brownNoiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, now);
+    lp.frequency.exponentialRampToValueAtTime(90, now + 1.8);
+    const rumbleGain = this.ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.001, now);
+    rumbleGain.gain.linearRampToValueAtTime(0.9, now + 0.08);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + 2.0);
+    rumble.connect(lp).connect(rumbleGain).connect(outGain);
+    rumble.start(now);
+    rumble.stop(now + 2.05);
+
+    // 2. Somber ship's bell toll (two slightly detuned sine partials)                                                                                                     
+    const bellA = this.ctx.createOscillator();
+    const bellB = this.ctx.createOscillator();
+    bellA.type = 'sine';
+    bellB.type = 'triangle';
+    bellA.frequency.setValueAtTime(196, now + 0.12); // G3                                                                                                                 
+    bellB.frequency.setValueAtTime(293.7, now + 0.12); // D4 fifth partial                                                                                                 
+    const bellGain = this.ctx.createGain();
+    bellGain.gain.setValueAtTime(0.0001, now + 0.12);
+    bellGain.gain.linearRampToValueAtTime(0.28, now + 0.14);
+    bellGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.6);
+    bellA.connect(bellGain);
+    bellB.connect(bellGain);
+    bellGain.connect(outGain);
+    bellA.start(now + 0.12);
+    bellB.start(now + 0.12);
+    bellA.stop(now + 2.65);
+    bellB.stop(now + 2.65);
+
+    this.voices.register({
+      category: 'sunk',
+      priority: 5,
+      gainWeight: 0.7,
+      startTime: now,
+      endTime: now + 2.7,
+      outputGain: outGain,
+      sources: [rumble, bellA, bellB],
+      nodes: [rumble, lp, rumbleGain, bellA, bellB, bellGain, outGain],
+      cleaned: false,
+    });
+  }
+
+  public playRespawnHorn(): void {
+    if (!this.unlocked || this.disposed) return;
+    const now = this.ctx.currentTime;
+    const outGain = this.ctx.createGain();
+    outGain.gain.value = 0.45;
+    outGain.connect(this.sfxGain);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(480, now);
+    lp.frequency.linearRampToValueAtTime(920, now + 0.45);
+    lp.frequency.exponentialRampToValueAtTime(360, now + 1.6);
+    lp.connect(outGain);
+
+    // Warm fifth brass swell (D3 + A3)                                                                                                                                    
+    const oscA = this.ctx.createOscillator();
+    const oscB = this.ctx.createOscillator();
+    oscA.type = 'sawtooth';
+    oscB.type = 'sawtooth';
+    oscA.frequency.setValueAtTime(146.83, now);
+    oscB.frequency.setValueAtTime(220.0, now);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.45, now + 0.28);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 1.65);
+
+    oscA.connect(env);
+    oscB.connect(env);
+    env.connect(lp);
+    oscA.start(now);
+    oscB.start(now);
+    oscA.stop(now + 1.7);
+    oscB.stop(now + 1.7);
+
+    this.voices.register({
+      category: 'respawn',
+      priority: 5,
+      gainWeight: 0.5,
+      startTime: now,
+      endTime: now + 1.75,
+      outputGain: outGain,
+      sources: [oscA, oscB],
+      nodes: [oscA, oscB, env, lp, outGain],
+      cleaned: false,
+    });
+  }
+
   public update(
     dt: number,
     windStrength: number,
@@ -995,18 +1103,19 @@ export class AudioSystem {
       );
       this.oceanBedGain.gain.setTargetAtTime(surfLevel, now, 0.2);
       this.oceanFilter.frequency.setTargetAtTime(
-        340 + shipSpeed * 28 + stormIntensity * 450,
+        this.submergedMuffle ? 140 : 340 + shipSpeed * 28 + stormIntensity * 450,
         now,
-        0.2
+        0.35
       );
     }
 
     if (this.windBedGain && this.windFilter) {
-      const windLevel = THREE.MathUtils.clamp(
-        0.05 + (windStrength - 0.5) * 0.16 + stormIntensity * 0.2,
-        0.04,
-        0.5
-      );
+      const windLevel =
+        THREE.MathUtils.clamp(
+          0.05 + (windStrength - 0.5) * 0.16 + stormIntensity * 0.2,
+          0.04,
+          0.5
+        ) * (this.submergedMuffle ? 0.25 : 1.0);
       this.windBedGain.gain.setTargetAtTime(windLevel, now, 0.2);
       this.windFilter.frequency.setTargetAtTime(
         260 + windStrength * 180 + stormIntensity * 220,
@@ -1016,7 +1125,9 @@ export class AudioSystem {
     }
 
     if (this.rainBedGain && this.rainFilter) {
-      const rainLevel = THREE.MathUtils.clamp(rainIntensity * 0.42, 0, 0.48);
+      const rainLevel =
+        THREE.MathUtils.clamp(rainIntensity * 0.42, 0, 0.48) *
+        (this.submergedMuffle ? 0.25 : 1.0);
       this.rainBedGain.gain.setTargetAtTime(rainLevel, now, 0.25);
       this.rainFilter.frequency.setTargetAtTime(
         1400 + windStrength * 450 + rainIntensity * 400,

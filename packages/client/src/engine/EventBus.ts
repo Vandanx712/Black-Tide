@@ -3,6 +3,7 @@ import type {
   AmmoType,
   CarriedChestItem,
   ShipClassId,
+  ShipLifeState,
   WeatherStateId,
 } from '@black-tide/shared';
 import type { EnvironmentQualityLevel } from '../world/environment/QualitySettings';
@@ -99,6 +100,10 @@ export interface HudSnapshot {
   timeOfDay: number;
   cameraPreset: CameraPreset;
   blips: MinimapBlip[];
+  lifeState: ShipLifeState;
+  respawnSec: number;
+  spawnProtectionSec: number;
+  sunkBy: string | null;
 }
 
 export interface AudioUpdatePayload {

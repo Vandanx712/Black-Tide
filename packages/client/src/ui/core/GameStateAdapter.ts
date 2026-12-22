@@ -18,6 +18,7 @@ import {
   type PlayerCargoState,
   type ProjectilePool,
   type ShipCombatState,
+  type ShipLifeState,
   type ShipSimState,
   type WindState,
 } from '@black-tide/shared';
@@ -59,6 +60,12 @@ export interface AdapterSources {
   floatingChests: readonly FloatingChest[];
   cameraDirector: CameraDirector;
   projectilePool: ProjectilePool;
+  getLifeState?: () => {
+    lifeState: ShipLifeState;
+    respawnSec: number;
+    spawnProtectionSec: number;
+    sunkBy: string | null
+  }
 }
 
 const HUD_INTERVAL_SEC = 1 / 8; // 8 Hz throttled continuous telemetry
@@ -310,6 +317,13 @@ export class GameStateAdapter {
     const rawDeg = (-(shipSim.yaw * 180) / Math.PI) % 360;
     const headingDeg = (rawDeg + 360) % 360;
 
+    const life = this.sources.getLifeState?.() ?? {
+      lifeState: playerCombat.sunk ? 'sinking' : 'alive',
+      respawnSec: 0,
+      spawnProtectionSec: 0,
+      sunkBy: null,
+    }
+
     gameBus.emit('hud:snapshot', {
       shipName: prof.shipName || getDefaultShipName(shipSim.shipClass),
       shipClass: shipSim.shipClass,
@@ -355,6 +369,7 @@ export class GameStateAdapter {
       timeOfDay: envSim.timeOfDay,
       cameraPreset: cameraDirector.preset,
       blips: this.blipsBuffer,
+      ...life
     });
   }
 

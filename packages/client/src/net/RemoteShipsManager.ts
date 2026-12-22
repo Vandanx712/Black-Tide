@@ -3,6 +3,7 @@ import {
     SHIP_SPECS,
     createShipBuoyancyState,
     createShipSimState,
+    getPointOfSailFactor,
     stepShipBuoyancy,
     SERVER_TICK_MS,
     type NetShipState,
@@ -28,6 +29,7 @@ interface RemoteShipEntry {
     buoyancy: ShipBuoyancyState;
     samples: BufferedShipSample[];
     sinkProgress: number;
+    wasSunk: boolean
 }
 
 
@@ -92,9 +94,20 @@ export class RemoteShipsManager {
                     buoyancy: createShipBuoyancyState(),
                     samples: [],
                     sinkProgress: net.sunk ? 1 : 0,
+                    wasSunk: net.sunk
                 };
                 this.entries.set(net.id, entry);
             }
+
+            if (entry.wasSunk && !net.sunk) {
+                entry.samples.length = 0;
+                entry.sim.x = net.x;
+                entry.sim.z = net.z;
+                entry.sim.yaw = net.yaw;
+                entry.buoyancy = createShipBuoyancyState();
+                entry.sinkProgress = 0;
+            }
+            entry.wasSunk = net.sunk;
 
             const samples = entry.samples;
             if (samples.length === 0 || snapServerMs > samples[samples.length - 1].serverMs) {
@@ -156,14 +169,31 @@ export class RemoteShipsManager {
                 waveScale,
                 dt,
                 waves,
-                entry.sinkProgress * 4.5
+                0
             );
 
+            const fwdX = -Math.sin(entry.sim.yaw);
+            const fwdZ = -Math.cos(entry.sim.yaw);
+            const forwardSpeed = entry.sim.vx * fwdX + entry.sim.vz * fwdZ;
+            const speedRatio = Math.min(1, Math.abs(forwardSpeed) / 10);
+            const turnHeel = -newest.net.angularVel * speedRatio * 0.14;
+            const posFactor = getPointOfSailFactor(entry.sim.yaw, wind, spec);
+
             entry.view.root.position.set(entry.sim.x, entry.buoyancy.y, entry.sim.z);
-            entry.view.root.rotation.set(entry.buoyancy.pitch, entry.sim.yaw, entry.buoyancy.roll);
+            entry.view.root.rotation.set(entry.buoyancy.pitch, entry.sim.yaw, entry.buoyancy.roll + turnHeel);
             entry.view.setRudderAngle(entry.sim.rudderAngle);
             entry.view.setSailDeployment(entry.sim.sailLevel, dt);
             entry.view.setDamageVisuals(net.sailHp / net.maxSailHp, entry.sinkProgress);
+            entry.view.setSpawnShield(net.spawnProtectionSec, dt);
+            entry.view.updateSailingVfx(
+                forwardSpeed,
+                entry.sim.yaw,
+                wind.angleRad,
+                wind.strength,
+                posFactor,
+                dt,
+                net.sunk
+            );
             entry.view.setNightLantern(lanternFactor, false);
         }
 
@@ -174,6 +204,23 @@ export class RemoteShipsManager {
                 this.entries.delete(id);
             }
         }
+    }
+
+    public getShipPoseByName(
+        name: string
+    ): { x: number; y: number; z: number; yaw: number } | null {
+        for (const entry of this.entries.values()) {
+            const latest = entry.samples[entry.samples.length - 1]?.net;
+            if (latest && latest.name === name) {
+                return {
+                    x: entry.sim.x,
+                    y: entry.buoyancy.y,
+                    z: entry.sim.z,
+                    yaw: entry.sim.yaw,
+                };
+            }
+        }
+        return null;
     }
 
     public dispose(): void {

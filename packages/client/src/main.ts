@@ -49,6 +49,7 @@ import {
   type ConvoyState,
   type FormationOffset,
   SIM_FIXED_DT,
+  type ShipLifeState,
 } from '@black-tide/shared'
 import { CameraDirector } from './engine/CameraDirector'
 import { ArchipelagoView } from './world/ArchipelagoView'
@@ -73,6 +74,11 @@ const shardFromUrl = urlParams.get('ws') ?? urlParams.get('shard');
 let isMultiplayer = urlParams.get('mp') === '1' || Boolean(urlParams.get('shard'));
 const playerName = urlParams.get('name') ?? `Captain-${Math.floor(Math.random() * 900 + 100)}`;
 const netClient = new NetworkClient();
+let localLifeState: ShipLifeState = 'alive';
+let spectatingKiller = false;
+let localRespawnSec = 0;
+let localSpawnShieldSec = 0;
+let localSunkBy: string | null = null;
 let lastSnapshotTick = -1;
 let hasInitialNetShip = false;
 
@@ -182,7 +188,7 @@ let playerRespawnTimer = 0;
 
 function isPlayingUnlocked(): boolean {
   const st = useGameStore.getState();
-  return st.screen === 'PLAYING' && !st.drydockOpen;
+  return st.screen === 'PLAYING' && !st.drydockOpen && !playerCombat.sunk;
 }
 
 function firePlayerBroadside(side: Broadside): void {
@@ -209,6 +215,13 @@ window.addEventListener('mousemove', (e) => {
   mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
 });
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Tab' && isMultiplayer && localLifeState !== 'alive' && localSunkBy) {
+    e.preventDefault()
+    spectatingKiller = !spectatingKiller
+  }
+})
 
 // 2. Register discrete one-shot actions (W / S sails, Space anchor)
 input.onPress('KeyW', () => {
@@ -293,6 +306,10 @@ function resetPlayerAtSafeWater(): void {
 
 input.onPress('KeyF', () => {
   if (!isPlayingUnlocked()) return;
+  if (isMultiplayer) {
+    if (!playerCombat.sunk) netClient.sendInput({ harpoon: true })
+    return
+  }
   const port = ArchipelagoView.findPortAt(world, shipSim.x, shipSim.z);
   if (port) {
     const banked = extractAtPort(playerCargo, port.name);
@@ -355,17 +372,19 @@ const engine = new Engine(app, {
     }
 
     if (isMultiplayer) {
-      const spec = SHIP_SPECS[shipSim.shipClass];
-      stepShipPhysics(
-        shipSim, shipInput, wind, dt,
-        playerCombat.floodWaterKg,
-        playerCombat.sailHp / spec.maxSailHp,
-        world
-      );
-      netClient.pushFrameInput(shipInput.steer, {
-        sailDelta: pendingSailDelta,
-        toggleAnchor: pendingAnchorToggle || undefined,
-      });
+      if (!playerCombat.sunk) {
+        const spec = SHIP_SPECS[shipSim.shipClass];
+        stepShipPhysics(
+          shipSim, shipInput, wind, dt,
+          playerCombat.floodWaterKg,
+          playerCombat.sailHp / spec.maxSailHp,
+          world
+        );
+        netClient.pushFrameInput(shipInput.steer, {
+          sailDelta: pendingSailDelta,
+          toggleAnchor: pendingAnchorToggle || undefined,
+        });
+      }
       pendingSailDelta = undefined;
       pendingAnchorToggle = false;
       const snap = netClient.latestSnapshot;
@@ -407,6 +426,49 @@ const engine = new Engine(app, {
           reconcileSim.rudderAngle = myNet.rudderAngle;
           reconcileSim.anchorDropped = myNet.anchorDropped;
           reconcileSim.anchorRaising = myNet.anchorRaising;
+
+          const justSank = localLifeState === 'alive' && myNet.lifeState !== 'alive';
+          const justRespawned = localLifeState !== 'alive' && myNet.lifeState === 'alive';
+
+          localLifeState = myNet.lifeState;
+          localRespawnSec = myNet.respawnSec;
+          localSpawnShieldSec = myNet.spawnProtectionSec;
+          localSunkBy = myNet.sunkBy ?? null;
+
+          if (justSank) {
+            spectatingKiller = false;
+            cameraDirector.setDeathMode(true);
+            cameraDirector.addTrauma(0.95);
+            engine.triggerHitStop(0.55, 0.4);
+            gameBus.emit('ui:notify', {
+              dedupeKey: 'player:sunk',
+              category: 'critical',
+              title: 'VESSEL SUNK',
+              detail: localSunkBy ? `Sunk by ${localSunkBy}!` : 'All hands lost at sea.',
+            });
+            audio.setSubmergedMuffle(true)
+            audio.playShipSunk()
+          } else if (justRespawned) {
+            spectatingKiller = false
+            shipSim.x = myNet.x;
+            shipSim.z = myNet.z;
+            shipSim.yaw = myNet.yaw;
+            shipSim.vx = 0;
+            shipSim.vz = 0;
+            shipSim.sailLevel = myNet.sailLevel;
+            shipBuoyancy.initialized = false;
+            cameraDirector.setDeathMode(false);
+            cameraDirector.snapTo(myNet.x, 0, myNet.z, myNet.yaw);
+            ocean.follow(myNet.x, myNet.z);
+            gameBus.emit('ui:notify', {
+              dedupeKey: 'player:respawn',
+              category: 'success',
+              title: 'VESSEL RECOMMISSIONED',
+              detail: '5s Safe Harbor Shield active.',
+            });
+            audio.setSubmergedMuffle(false)
+            audio.playRespawnHorn()
+          }
 
           // Replay unacknowledged inputs on top of server state
           const sailRatio = myNet.sailHp / myNet.maxSailHp;
@@ -450,14 +512,29 @@ const engine = new Engine(app, {
           stepShipBuoyancy(
             shipBuoyancy, shipSim, spec, wind,
             envSim.simTime, oceanSim.waveScale, dt, oceanSim.waves,
-            playerCombat.sinkProgress * 4.5
+            0
           );
           ocean.follow(shipSim.x, shipSim.z);
           ship.root.position.set(shipSim.x, shipBuoyancy.y, shipSim.z);
-          ship.root.rotation.set(shipBuoyancy.pitch, shipSim.yaw, shipBuoyancy.roll);
+          ship.root.rotation.set(
+            shipBuoyancy.pitch,
+            shipSim.yaw,
+            shipBuoyancy.roll + shipSim.turnHeel + playerCombat.recoilRollOffset
+          );
           ship.setRudderAngle(shipSim.rudderAngle);
           ship.setSailDeployment(shipSim.sailLevel, dt);
           ship.setDamageVisuals(playerCombat.sailHp / spec.maxSailHp, playerCombat.sinkProgress);
+          ship.setSpawnShield(localSpawnShieldSec, dt);
+          ship.updateSailingVfx(
+            shipSim.forwardSpeed,
+            shipSim.yaw,
+            wind.angleRad,
+            wind.strength,
+            shipSim.pointOfSailFactor,
+            dt,
+            playerCombat.sunk
+          );
+          cameraDirector.setSpeedMs(playerCombat.sunk ? 0 : Math.abs(shipSim.forwardSpeed));
         }
 
         const lanternFactor = Math.max(skyWeather.nightFactor, skyWeather.weather === 'StormSquall' ? 0.8 : 0);
@@ -533,7 +610,18 @@ const engine = new Engine(app, {
       shipBuoyancy.roll + shipSim.turnHeel + playerCombat.recoilRollOffset
     );
     ship.setDamageVisuals(playerCombat.sailHp / spec.maxSailHp, playerCombat.sinkProgress);
+    ship.setSpawnShield(playerCombat.spawnProtectionSec, dt);
     ship.setDeckChestCount(playerCargo.carriedChests);
+    ship.updateSailingVfx(
+      shipSim.forwardSpeed,
+      shipSim.yaw,
+      wind.angleRad,
+      wind.strength,
+      shipSim.pointOfSailFactor,
+      dt,
+      playerCombat.sunk
+    );
+    cameraDirector.setSpeedMs(playerCombat.sunk ? 0 : Math.abs(shipSim.forwardSpeed));
 
     // Drop carried cargo into sea when player sinks & respawn at open water after sink animation
     if (playerCombat.sunk && !playerCargoDroppedOnSink) {
@@ -555,6 +643,7 @@ const engine = new Engine(app, {
         shipSim.vz = 0;
         shipSim.angularVel = 0;
         resetPlayerAtSafeWater();
+        playerCombat.spawnProtectionSec = 5.0;
       }
     }
 
@@ -624,6 +713,15 @@ const engine = new Engine(app, {
       entry.view.setDamageVisuals(ai.combat.sailHp / aiSpec.maxSailHp, ai.combat.sinkProgress);
       entry.view.setRudderAngle(ai.sim.rudderAngle);
       entry.view.setSailDeployment(ai.sim.sailLevel, dt);
+      entry.view.updateSailingVfx(
+        ai.sim.forwardSpeed,
+        ai.sim.yaw,
+        wind.angleRad,
+        wind.strength,
+        ai.sim.pointOfSailFactor,
+        dt,
+        ai.combat.sunk
+      );
       combatTargets[i + 1].y = entry.buoyancy.y;
 
       if (ai.combat.sunk && !entry.lootSpawned) {
@@ -747,13 +845,17 @@ const engine = new Engine(app, {
       );
     }
     prevLightningFlash = flash;
+    const killerPose =
+      isMultiplayer && localLifeState !== 'alive' && spectatingKiller && localSunkBy
+        ? remoteShips.getShipPoseByName(localSunkBy)
+        : null;
 
     cameraDirector.update(
-      ship.root,
-      shipSim.x,
-      shipBuoyancy.y,
-      shipSim.z,
-      shipSim.yaw,
+      ship.root,                                                                                                                                                             
+      killerPose ? killerPose.x : shipSim.x,                                                                                                                                 
+      killerPose ? killerPose.y : shipBuoyancy.y,                                                                                                                            
+      killerPose ? killerPose.z : shipSim.z,
+      killerPose ? killerPose.yaw : shipSim.yaw,
       envSim.simTime,
       oceanSim.waveScale,
       frameDt,
@@ -994,6 +1096,30 @@ const gameStateAdapter = new GameStateAdapter({
   floatingChests,
   cameraDirector,
   projectilePool,
+  getLifeState: () =>
+    isMultiplayer
+      ? {
+        lifeState: localLifeState,
+        respawnSec: localRespawnSec,
+        spawnProtectionSec: localSpawnShieldSec,
+        sunkBy: localSunkBy,
+      }
+      : playerCombat.sunk
+        ? {
+          lifeState: playerCombat.sinkProgress >= 1 ? 'dead' : 'sinking',
+          respawnSec:
+            playerCombat.sinkProgress >= 1
+              ? Math.max(0, 5.0 - playerRespawnTimer)
+              : Math.max(0, (1 - playerCombat.sinkProgress) / 0.25 + 5.0),
+          spawnProtectionSec: playerCombat.spawnProtectionSec,
+          sunkBy: null,
+        }
+        : {
+          lifeState: 'alive',
+          respawnSec: 0,
+          spawnProtectionSec: playerCombat.spawnProtectionSec,
+          sunkBy: null,
+        },
 });
 gameStateAdapter.initWorld();
 

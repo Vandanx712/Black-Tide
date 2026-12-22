@@ -22,6 +22,7 @@ export interface ShipCombatState {
     recoilRollVel: number;
     sunk: boolean;
     sinkProgress: number;
+    spawnProtectionSec: number
 }
 
 export interface ProjectileSim {
@@ -94,6 +95,7 @@ export function createShipCombatState(id: string, shipClass: ShipClassId): ShipC
         recoilRollVel: 0,
         sunk: false,
         sinkProgress: 0,
+        spawnProtectionSec: 0
     };
 }
 
@@ -267,6 +269,7 @@ export function stepShipCombatState(combat: ShipCombatState, dt: number): void {
     combat.starboardCooldown = Math.max(0, combat.starboardCooldown - dt);
     combat.grapeshotSlowTimer = Math.max(0, combat.grapeshotSlowTimer - dt);
     combat.repairCooldown = Math.max(0, combat.repairCooldown - dt);
+    combat.spawnProtectionSec = Math.max(0, combat.spawnProtectionSec - dt);
 
     const recoilAccel = -combat.recoilRollOffset * 28 - combat.recoilRollVel * 7;
     combat.recoilRollVel += recoilAccel * dt;
@@ -382,9 +385,10 @@ function stepProjectilesSubstep(
         const segWorldDy = nextY - prevY;
         const segWorldDz = nextZ - prevZ;
 
+
         for (let ti = 0; ti < targets.length; ti++) {
             const target = targets[ti];
-            if (target.combat.id === p.ownerId || target.combat.sunk) continue;
+            if (target.combat.id === p.ownerId || target.combat.sunk || target.combat.spawnProtectionSec > 0) continue;
 
             const spec = SHIP_SPECS[target.ship.shipClass];
             const fwdX = -Math.sin(target.ship.yaw);
@@ -503,7 +507,7 @@ export function stepCombatSimulation(
 }
 
 /** 2D OBB-vs-OBB Separating Axis Theorem (SAT) across all 4 hull axes */
-export function resolveShipRamming(a: CombatTarget, b: CombatTarget): number {
+export function resolveShipRamming(a: CombatTarget, b: CombatTarget, onRamDamage?: (victimId: string, attackerId: string, dmg: number) => void): number {
     if (a.combat.sunk || b.combat.sunk) return 0;
 
     const specA = SHIP_SPECS[a.ship.shipClass];
@@ -584,12 +588,18 @@ export function resolveShipRamming(a: CombatTarget, b: CombatTarget): number {
         const prowBonusA = 1 + aBowAlign * 0.85;
         const prowBonusB = 1 + bBowAlign * 0.85;
 
-        const dmgToB = Math.round(closingSpeed * (massA / 18_000) * 14 * prowBonusA);
-        const dmgToA = Math.round(closingSpeed * (massB / 18_000) * 12 * prowBonusB);
-        b.combat.hullHp = Math.max(0, b.combat.hullHp - dmgToB);
-        a.combat.hullHp = Math.max(0, a.combat.hullHp - dmgToA);
-        if (b.combat.hullHp <= 0) b.combat.sunk = true;
-        if (a.combat.hullHp <= 0) a.combat.sunk = true;
+        const dmgToB = b.combat.spawnProtectionSec > 0 ? 0 : Math.round(closingSpeed * (massA / 18_000) * 14 * prowBonusA);
+        const dmgToA = a.combat.spawnProtectionSec > 0 ? 0 : Math.round(closingSpeed * (massB / 18_000) * 12 * prowBonusB);
+        if (dmgToB > 0) {
+            b.combat.hullHp = Math.max(0, b.combat.hullHp - dmgToB);
+            if (b.combat.hullHp <= 0) b.combat.sunk = true;
+            onRamDamage?.(b.combat.id, a.combat.id, dmgToB);
+        }
+        if (dmgToA > 0) {
+            a.combat.hullHp = Math.max(0, a.combat.hullHp - dmgToA);
+            if (a.combat.hullHp <= 0) a.combat.sunk = true;
+            onRamDamage?.(a.combat.id, b.combat.id, dmgToA);
+        }
         return closingSpeed;
     }
     return 0;

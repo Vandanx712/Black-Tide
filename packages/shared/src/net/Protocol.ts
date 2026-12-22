@@ -14,11 +14,14 @@ export const SUBSTEPS_PER_TICK = 3;                  // 3 * (1/60) = 1/20s
 export const ShipClassSchema = z.enum(['sloop', 'brigantine', 'galleon']);
 export const AmmoTypeSchema = z.enum(['roundshot', 'chainshot', 'grapeshot']);
 
+export const ShipLifeStateSchema = z.enum(['alive', 'sinking', 'dead']);
+export type ShipLifeState = z.infer<typeof ShipLifeStateSchema>;
+
 export const JoinPacketSchema = z.object({
     type: z.literal('join'),
     name: z.string().trim().min(1).max(20),
     shipClass: ShipClassSchema,
-    token:z.string().min(10).max(1024).optional()
+    token: z.string().min(10).max(1024).optional()
 });
 
 export const InputPacketSchema = z.object({
@@ -30,6 +33,7 @@ export const InputPacketSchema = z.object({
     fireSide: z.union([z.literal(-1), z.literal(1)]).optional(),
     ammoType: AmmoTypeSchema.optional(),
     repair: z.boolean().optional(),
+    harpoon:z.boolean().optional()
 });
 
 export const ClientPacketSchema = z.discriminatedUnion('type', [
@@ -62,6 +66,10 @@ export interface NetShipState {
     sunk: boolean;
     ammoType: AmmoType;
     lastProcessedSeq: number;
+    lifeState: ShipLifeState;                                                                                                                                                               
+    respawnSec: number;                                                                                                                                                                     
+    spawnProtectionSec: number;                                                                                                                                                             
+    sunkBy?: string;    
 }
 
 export interface NetProjectileState {

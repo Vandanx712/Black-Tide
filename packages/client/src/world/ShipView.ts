@@ -1,6 +1,12 @@
 import * as THREE from "three";
 import { assetManager } from "../engine/AssetManager";
 import type { ShipClassId } from "@black-tide/shared";
+import {
+  ShipSpraySystem,
+  createCompassRingMaterial,
+  createShieldDomeMaterial,
+  createWakeMaterial,
+} from "./ShipVfx";
 
 const MODEL_PATHS: Partial<Record<ShipClassId, string>> = {
   sloop: "/assets/models/shp_sloop.glb",
@@ -55,6 +61,29 @@ export class ShipView {
   private wireframeEnabled = false;
   private carriedChestsCount = 0;
 
+  // Stabilized horizontal group (cancels hull pitch/roll so wake & compass ring stay flat on sea)
+  private readonly waterLevelGroup = new THREE.Group();
+
+  // Shield v2: gilded Fresnel dome + wave-level rotating brass compass ring
+  private readonly shieldDomeGroup = new THREE.Group();
+  private readonly shieldDomeMat = createShieldDomeMaterial();
+  private readonly shieldRingGroup = new THREE.Group();
+  private readonly shieldRingMat = createCompassRingMaterial();
+  private readonly shieldRingMesh: THREE.Mesh;
+  private readonly shieldDomeMesh: THREE.Mesh;
+  private shieldPulseTime = 0;
+  private shieldAge = 0;
+  private wasShieldActive = false;
+
+  // Sailing v2: scrolling Kelvin V-wake + instanced bow spray + dynamic sail trim/billow
+  private readonly wakeMat = createWakeMaterial();
+  private readonly wakeMesh: THREE.Mesh;
+  private readonly spraySystem = new ShipSpraySystem();
+  private wakeScrollTime = 0;
+  private sailTrimAngle = 0;
+  private sailFlutterTime = 0;
+  private sailBillow = 1.0;
+
   constructor(shipClass: ShipClassId = "sloop") {
     this.root.name = "ShipRoot";
     this.shipClass = shipClass;
@@ -62,6 +91,38 @@ export class ShipView {
     this.root.add(this.modelContainer);
     this.buildDeckChests();
     this.root.add(this.axesHelper);
+
+    this.waterLevelGroup.rotation.order = "ZXY";
+    this.root.add(this.waterLevelGroup);
+
+    // Shield v2 — Dome (follows ship)
+    const domeGeo = new THREE.SphereGeometry(9.6, 32, 18, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    this.shieldDomeMesh = new THREE.Mesh(domeGeo, this.shieldDomeMat);
+    this.shieldDomeMesh.scale.set(0.64, 0.72, 1.18);
+    this.shieldDomeMesh.position.y = 0.05;
+    this.shieldDomeGroup.add(this.shieldDomeMesh);
+    this.shieldDomeGroup.visible = false;
+    this.root.add(this.shieldDomeGroup);
+
+    // Shield v2 — Etched Compass Seal Ring (stays flat on waterline!)
+    const ringGeo = new THREE.PlaneGeometry(24, 24);
+    this.shieldRingMesh = new THREE.Mesh(ringGeo, this.shieldRingMat);
+    this.shieldRingMesh.rotation.x = -Math.PI / 2;
+    this.shieldRingMesh.position.y = 0.24;
+    this.shieldRingGroup.add(this.shieldRingMesh);
+    this.shieldRingGroup.visible = false;
+    this.waterLevelGroup.add(this.shieldRingGroup);
+
+    // Sailing v2 — Kelvin V-Wake Ribbon (+X right, +Z astern -> rotation.x = +PI/2 maps v=0 to bow -Z)
+    const wakeGeo = new THREE.PlaneGeometry(20, 42);
+    this.wakeMesh = new THREE.Mesh(wakeGeo, this.wakeMat);
+    this.wakeMesh.rotation.x = Math.PI / 2;
+    this.wakeMesh.position.set(0, 0.16, 12.5);
+    this.wakeMesh.visible = false;
+    this.waterLevelGroup.add(this.wakeMesh);
+
+    // Sailing v2 — Bow Spray Particle Pool
+    this.waterLevelGroup.add(this.spraySystem.mesh);
 
     this.applyClassModel(shipClass);
   }
@@ -382,18 +443,73 @@ export class ShipView {
   }
 
   private applySailScale(scale: number): void {
+    const billow = this.sailBillow;
+    const trim = this.sailTrimAngle;
     if (this.isGlbActive && this.sailPivots.length > 0) {
       for (const entry of this.sailPivots) {
         if (entry.mode === "vertical") {
-          entry.group.scale.set(1, scale, 1);
+          entry.group.scale.set(1, scale, billow);
+          entry.group.rotation.y = trim;
         } else {
           const xz = 0.25 + 0.75 * scale;
-          entry.group.scale.set(xz, scale, xz);
+          entry.group.scale.set(xz, scale, xz * billow);
+          entry.group.rotation.y = trim * 0.45;
         }
       }
     } else {
-      this.sailRig.scale.y = scale;
+      this.sailRig.scale.set(1, scale, billow);
+      this.sailRig.rotation.y = trim;
     }
+  }
+
+  /**
+   * Drives live waterline VFX (flat Kelvin V-wake, bow spray puffs) and dynamic
+   * wind-reactive sail trim, belly billow, and luffing flutter. Zero allocations.
+   */
+  public updateSailingVfx(
+    forwardSpeedMs: number,
+    shipYaw: number,
+    windAngleRad: number,
+    windStrength: number,
+    pointOfSailFactor: number,
+    dt: number,
+    sunk = false
+  ): void {
+    // Keep wake & compass seal level with ocean surface (inverse of hull pitch/roll)
+    this.waterLevelGroup.rotation.set(-this.root.rotation.x, 0, -this.root.rotation.z);
+
+    const classScale = this.shipClass === "galleon" ? 1.5 : this.shipClass === "brigantine" ? 1.2 : 1.0;
+    const absSpeed = Math.abs(forwardSpeedMs);
+
+    // 1. Kelvin V-wake foam ribbon
+    const wakeAlpha = sunk ? 0 : Math.min(1, Math.max(0, (absSpeed - 0.6) / 7.5));
+    this.wakeMesh.visible = wakeAlpha > 0.01;
+    if (this.wakeMesh.visible) {
+      this.wakeScrollTime += dt * (0.45 + absSpeed * 0.14);
+      const lengthStretch = (0.7 + Math.min(1.0, absSpeed / 12) * 0.7) * classScale;
+      const widthStretch = (0.85 + Math.min(1.0, absSpeed / 14) * 0.35) * classScale;
+      this.wakeMesh.scale.set(widthStretch, lengthStretch, 1);
+      this.wakeMesh.position.z = 11.5 * lengthStretch;
+      this.wakeMat.uniforms.uTime.value = this.wakeScrollTime;
+      this.wakeMat.uniforms.uAlpha.value = wakeAlpha * (0.55 + Math.min(0.45, absSpeed * 0.035));
+    }
+
+    // 2. Instanced bow spray puffs
+    this.spraySystem.update(forwardSpeedMs, classScale, sunk, dt);
+
+    // 3. Live sail wind trim, billow & luffing flutter
+    this.sailFlutterTime += dt;
+    let relWind = ((windAngleRad - shipYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (relWind < -Math.PI) relWind += Math.PI * 2;
+    const targetTrim = sunk ? 0 : THREE.MathUtils.clamp(Math.sin(relWind) * 0.28, -0.26, 0.26) * this.sailDeploy;
+    this.sailTrimAngle += (targetTrim - this.sailTrimAngle) * (1 - Math.exp(-3.5 * dt));
+
+    const luffing = this.sailDeploy > 0.25 && pointOfSailFactor < 0.48;
+    const flutterAmp = luffing ? 0.09 * windStrength : 0.018 * windStrength * this.sailDeploy;
+    const flutter = Math.sin(this.sailFlutterTime * (luffing ? 11.0 : 3.2)) * flutterAmp;
+    const targetBillow = sunk ? 1.0 : 1.0 + this.sailDeploy * pointOfSailFactor * windStrength * 0.24 + flutter;
+    this.sailBillow += (targetBillow - this.sailBillow) * (1 - Math.exp(-5.0 * dt));
+    this.applySailScale(this.sailDeploy);
   }
 
   public setNightLantern(factor: number, enablePointLight = true): void {
@@ -409,6 +525,45 @@ export class ShipView {
     for (const mat of this.sailMaterials) {
       mat.color.copy(this.baseSailColor).lerp(this.damagedSailColor, 1 - sailRatio);
     }
+  }
+
+  public setSpawnShield(remainingSec: number, dt: number): void {
+    const active = remainingSec > 0;
+    this.shieldDomeGroup.visible = active;
+    this.shieldRingGroup.visible = active;
+    if (!active) {
+      this.wasShieldActive = false;
+      this.shieldAge = 0;
+      return;
+    }
+
+    if (!this.wasShieldActive) {
+      this.wasShieldActive = true;
+      this.shieldAge = 0;
+    }
+    this.shieldAge += dt;
+    this.shieldPulseTime += dt;
+
+    const classScale = this.shipClass === "galleon" ? 1.5 : this.shipClass === "brigantine" ? 1.2 : 1.0;
+
+    // Smooth expand-in over first 0.42s, then gentle outward dissolve over final 0.85s
+    const spawnT = Math.min(1, this.shieldAge / 0.42);
+    const spawnEase = 1 - Math.pow(1 - spawnT, 3);
+    const expireT = Math.min(1, remainingSec / 0.85);
+    const expireExpand = 1 + (1 - expireT) * 0.14;
+    const totalScale = classScale * (0.35 + 0.65 * spawnEase) * expireExpand;
+
+    this.shieldDomeGroup.scale.set(totalScale, totalScale, totalScale);
+    this.shieldRingGroup.scale.set(totalScale, totalScale, totalScale);
+    this.shieldRingMesh.rotation.z = this.shieldPulseTime * 0.35;
+
+    const breath = 0.88 + 0.12 * Math.sin(this.shieldPulseTime * (remainingSec < 1.2 ? 9.0 : 3.2));
+    const alpha = spawnEase * expireT * breath;
+
+    this.shieldDomeMat.uniforms.uTime.value = this.shieldPulseTime;
+    this.shieldDomeMat.uniforms.uAlpha.value = alpha;
+    this.shieldRingMat.uniforms.uTime.value = this.shieldPulseTime;
+    this.shieldRingMat.uniforms.uAlpha.value = alpha;
   }
 
   public setDamageVisuals(sailRatio: number, sinkProgress: number): void {
@@ -455,6 +610,13 @@ export class ShipView {
     this.bowLantern.geometry.dispose();
     this.fallbackSailMat.dispose();
     this.fallbackLanternMat.dispose();
+    this.shieldDomeMesh.geometry.dispose();
+    this.shieldDomeMat.dispose();
+    this.shieldRingMesh.geometry.dispose();
+    this.shieldRingMat.dispose();
+    this.wakeMesh.geometry.dispose();
+    this.wakeMat.dispose();
+    this.spraySystem.dispose();
   }
 }
 

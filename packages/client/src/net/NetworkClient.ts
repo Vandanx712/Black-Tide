@@ -17,6 +17,7 @@ export interface QueuedDiscreteActions {
     fireSide?: Broadside;
     ammoType?: AmmoType;
     repair?: boolean;
+    harpoon?:boolean
 }
 
 export interface PendingInput {

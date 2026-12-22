@@ -664,3 +664,28 @@ Keep **zero `three` or `window` imports** inside `src/sim/`:
    - *Game Programming Patterns* by Robert Nystrom (Free online book) — https://gameprogrammingpatterns.com/ *(Essential chapters: **Game Loop**, **Update Method**, **State / FSM**, **Component**, **Object Pool**)*
 6. **Authoritative Multiplayer Netcode (`Lesson 11 & 12`):**
    - *Fast-Paced Multiplayer* by Gabriel Gambetta — https://www.gabrielgambetta.com/client-server-game-architecture.html *(Client-side prediction, server reconciliation, entity interpolation, and lag compensation)*
+
+---
+
+## 10. Post-1.0 Module: Death & Respawn System (`Step-by-Step Plan`)
+
+> **Goal:** Upgrade multiplayer ship destruction from a permanent underwater soft-lock into a full **server-authoritative Death, Wreckage/Loot, Death Cam, Safe Port Respawn & Spawn-Protection lifecycle**—without rewriting existing physics or combat modules.
+
+### 10.1 Step 1 — Architecture Investigation Findings (Verified Baseline)
+- **Already Exists:**
+  - `ShipCombatState` (`hullHp`, `sailHp`, `floodWaterKg`, `sunk`, `sinkProgress`) and `stepShipCombatState` (`0 → 1` over `4s`) in `packages/shared/src/combat/CombatSystem.ts`.
+  - Visual sink tilt & submerge (`ShipView.setDamageVisuals`), singleplayer 5s respawn (`main.ts`), AI 14s respawn (`main.ts`), 5 Friendly Ports in `ArchipelagoGen.ts` (`id <= 4`), and `LootSystem.ts` (`spawnLootFromShip`, `dropPlayerCargoOnSink`, `stepFloatingChests`, `tryHarpoonChests`).
+  - Server `GameRoom.ts` tracks `lastHitById` (on cannon `onHullHit`) and `sinkRewarded` to award Gold + Infamy once per sink.
+- **Missing / Partial in Multiplayer:**
+  - No server-side `LifeState` FSM (`ALIVE` → `SINKING` → `RESPAWNING` → `PROTECTED`) or respawn timer in `GameRoom.ts`.
+  - No `sunk` lock on `stepSailLevel` / `toggleAnchor` / client-predicted `stepShipPhysics`.
+  - No ramming kill attribution in `resolveShipRamming`, no multiplayer loot spawning/harpoon sync (`snap.chests` unused on client), no safe-port selection, no spawn shield, and no Death/Spectate UI or Camera mode.
+
+### 10.2 Target Death & Respawn Step Plan
+- [ ] **Step 1 — Architecture Investigation & Learning** *(Investigation complete — no source files modified)*
+- [ ] **Step 2 — Shared Death/Lifecycle State & Protocol Fields (`packages/shared`)**
+  - Add `ShipLifeState` (`'alive' | 'sinking' | 'dead'`), `respawnSec`, `spawnProtectionSec`, and `sunkBy` to `NetShipState`, plus optional `harpoon` input & `ramming` killer attribution.
+- [ ] **Step 3 — Server-Authoritative Death, Loot Drop, Safe Port Picker & Respawn (`packages/server`)**
+  - Implement finite-state lifecycle inside `GameRoom.ts`: freeze inputs while `sinking`/`dead`, drop wreck flotsam (`spawnLootFromShip`), award single-execution sink rewards, pick Friendly Port furthest from live enemies, reset ship/combat/buoyancy cleanly, and apply 5s spawn protection.
+- [ ] **Step 4 — Client Death Camera, Wreck/Loot Sync & Respawn HUD (`packages/client`)**
+  - Sync `snap.chests` into `LootView`, add Death Orbit / Spectate camera mode in `CameraDirector`, add Respawn Countdown + Killer Banner + optional Shipyard/Ship-Switch before redeploy in `GameHud.tsx`, and handle respawn position snap cleanly without camera lerp-whip or prediction rubber-banding.

@@ -4,9 +4,13 @@ export type VoiceCategory =
   | 'woodHit'
   | 'thunder'
   | 'creak'
-  | 'anchor';
+  | 'anchor'
+  | 'sunk'
+  | 'respawn';
 
 export const VOICE_PRIORITY: Record<VoiceCategory, number> = {
+  sunk: 5,
+  respawn: 5,
   cannon: 4,
   woodHit: 4,
   thunder: 3,
@@ -16,6 +20,8 @@ export const VOICE_PRIORITY: Record<VoiceCategory, number> = {
 };
 
 export const CATEGORY_MAX_VOICES: Record<VoiceCategory, number> = {
+  sunk: 1,
+  respawn: 1,
   cannon: 8,
   splash: 8,
   woodHit: 6,
