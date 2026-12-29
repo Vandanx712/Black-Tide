@@ -10,6 +10,7 @@ import {
 } from '@black-tide/shared';
 
 export type SnapshotPacket = Extract<ServerPacket, { type: 'snapshot' }>;
+export type GameEventPacket = Extract<ServerPacket, { type: 'event' }>;
 
 export interface QueuedDiscreteActions {
     sailDelta?: -1 | 0 | 1;
@@ -17,7 +18,7 @@ export interface QueuedDiscreteActions {
     fireSide?: Broadside;
     ammoType?: AmmoType;
     repair?: boolean;
-    harpoon?:boolean
+    harpoon?: boolean
 }
 
 export interface PendingInput {
@@ -41,6 +42,7 @@ export interface NetworkCallbacks {
     onWelcome?: (playerId: string, worldSeed: number) => void;
     onError?: (message: string) => void;
     onClose?: () => void;
+    onEvent?: (ev: GameEventPacket) => void
 }
 
 export class NetworkClient {
@@ -109,6 +111,8 @@ export class NetworkClient {
                             if (this.ws === ws) this.latestSnapshot = pkt;
                         }, delay);
                     }
+                } else if (pkt.type === 'event') {
+                    callbacks?.onEvent?.(pkt);
                 } else if (pkt.type === 'error') {
                     console.warn('[Net] Server error:', pkt.message);
                     callbacks?.onError?.(pkt.message);

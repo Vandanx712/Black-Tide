@@ -66,6 +66,7 @@ interface PlayerSession {
     queuedInputs: InputPacket[];
     lastHitById: string | null;
     sinkRewarded: boolean;
+    lastHitCause: 'broadside' | 'ramming' | null
 }
 export class GameRoom {
     public readonly worldSeed = 1715;
@@ -97,7 +98,21 @@ export class GameRoom {
         onHullHit: (_x, _y, _z, _ammo, _region, targetId, attackerId) => {
             if (!targetId || !attackerId || targetId === attackerId) return;
             const victim = this.players.get(targetId);
-            if (victim) victim.lastHitById = attackerId;
+            const attacker = this.players.get(attackerId);
+            if (!victim) return;
+            victim.lastHitById = attackerId;
+            victim.lastHitCause = 'broadside';
+            if (attacker) {
+                const ev: ServerPacket = {
+                    type: 'event',
+                    kind: 'hit',
+                    actorName: attacker.name,
+                    targetName: victim.name,
+                    cause: 'broadside',
+                };
+                this.send(attacker.socket, ev);
+                this.send(victim.socket, ev);
+            }
         },
     };
 
@@ -148,7 +163,8 @@ export class GameRoom {
             sinkRewarded: false,
             cargo: createPlayerCargoState(),
             lifeState: "alive",
-            respawnTimerSec: 0
+            respawnTimerSec: 0,
+            lastHitCause: null
         }
 
         this.players.set(id, session)
@@ -247,9 +263,23 @@ export class GameRoom {
             for (let i = 0; i < targets.length; i++) {
                 for (let j = i + 1; j < targets.length; j++) {
                     resolveShipRamming(targets[i], targets[j], (victimId, attackerId) => {
-                        if (victimId === attackerId) return
-                        const victim = this.players.get(victimId)
-                        if (victim) victim.lastHitById = attackerId
+                        if (victimId === attackerId) return;
+                        const victim = this.players.get(victimId);
+                        const attacker = this.players.get(attackerId);
+                        if (!victim) return;
+                        victim.lastHitById = attackerId;
+                        victim.lastHitCause = 'ramming';
+                        if (attacker) {
+                            const ev: ServerPacket = {
+                                type: 'event',
+                                kind: 'hit',
+                                actorName: attacker.name,
+                                targetName: victim.name,
+                                cause: 'ramming',
+                            };
+                            this.send(attacker.socket, ev);
+                            this.send(victim.socket, ev);
+                        }
                     });
                 }
             }
@@ -268,6 +298,14 @@ export class GameRoom {
 
                     const killer = p.lastHitById ? this.players.get(p.lastHitById) : undefined;
                     p.sunkBy = killer?.name;
+
+                    this.broadcast({
+                        type: 'event',
+                        kind: 'sink',
+                        actorName: killer?.name ?? 'The Sea',
+                        targetName: p.name,
+                        cause: killer ? (p.lastHitCause ?? 'broadside') : 'sea'
+                    })
 
                     if (!p.sinkRewarded) {
                         p.sinkRewarded = true;
@@ -398,6 +436,14 @@ export class GameRoom {
                     ships: visibleShips,
                     projectiles: visibleProjectiles,
                     chests: visibleChests,
+                    self: {
+                        portCooldown: recipient.combat.portCooldown,
+                        starboardCooldown: recipient.combat.starboardCooldown,
+                        timber: recipient.combat.timber,
+                        floodKg: recipient.combat.floodWaterKg,
+                        carriedChests: recipient.cargo.carriedChests,
+                        carriedGold: recipient.cargo.carriedGold,
+                    },
                 } satisfies ServerPacket)
             );
         }
@@ -445,6 +491,14 @@ export class GameRoom {
         p.lastHitById = null;
         p.sinkRewarded = false;
         p.queuedInputs.length = 0;
+        p.lastHitCause = null
+
+        this.send(p.socket, {
+            type: 'event',
+            kind: "respawn",
+            actorName: p.name,
+            portName: spawn.portName
+        })
     }
 
     private findPortNear(x: number, z: number) {
@@ -456,6 +510,14 @@ export class GameRoom {
         return null;
     }
 
+    private broadcast(packet: ServerPacket): void {
+        const bytes = encodePacket(packet);
+        for (const p of this.players.values()) {
+            if (p.socket.readyState === p.socket.OPEN) {
+                p.socket.send(bytes);
+            }
+        }
+    }
 
     private send(socket: WebSocket, packet: ServerPacket): void {
         if (socket.readyState === socket.OPEN) {

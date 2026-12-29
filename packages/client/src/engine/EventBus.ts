@@ -42,6 +42,7 @@ export interface WorldIslandInfo {
 export interface EnemyTargetInfo {
   id: string;
   role: AIRole;
+  label?: string;
   shipClass: ShipClassId;
   hullHp: number;
   maxHullHp: number;
@@ -52,7 +53,7 @@ export interface EnemyTargetInfo {
 export interface MinimapBlip {
   x: number;
   z: number;
-  kind: 'merchant' | 'escort' | 'hunter' | 'chest';
+  kind: 'merchant' | 'escort' | 'hunter' | 'chest' | 'player';
 }
 
 export interface HudSnapshot {

@@ -80,6 +80,14 @@ export function TacticalMinimap({ snapshot }: { snapshot: HudSnapshot }) {
       if (b.kind === 'chest') {
         ctx.fillStyle = '#5A3D1C';
         ctx.fillRect(mx - 2, mz - 2, 4, 4);
+      } else if (b.kind === 'player') {
+        ctx.fillStyle = '#D93B2B';
+        ctx.strokeStyle = '#F7E7B8';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(mx, mz, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       } else {
         ctx.fillStyle =
           b.kind === 'merchant' ? '#8A6430' : b.kind === 'escort' ? '#2B5B70' : '#8B2620';

@@ -33,7 +33,7 @@ export const InputPacketSchema = z.object({
     fireSide: z.union([z.literal(-1), z.literal(1)]).optional(),
     ammoType: AmmoTypeSchema.optional(),
     repair: z.boolean().optional(),
-    harpoon:z.boolean().optional()
+    harpoon: z.boolean().optional()
 });
 
 export const ClientPacketSchema = z.discriminatedUnion('type', [
@@ -66,10 +66,10 @@ export interface NetShipState {
     sunk: boolean;
     ammoType: AmmoType;
     lastProcessedSeq: number;
-    lifeState: ShipLifeState;                                                                                                                                                               
-    respawnSec: number;                                                                                                                                                                     
-    spawnProtectionSec: number;                                                                                                                                                             
-    sunkBy?: string;    
+    lifeState: ShipLifeState;
+    respawnSec: number;
+    spawnProtectionSec: number;
+    sunkBy?: string;
 }
 
 export interface NetProjectileState {
@@ -108,6 +108,22 @@ export type ServerPacket =
         ships: NetShipState[];
         projectiles: NetProjectileState[];
         chests: NetChestState[];
+        self?: {
+            portCooldown: number;
+            starboardCooldown: number;
+            timber: number;
+            floodKg: number;
+            carriedChests: number;
+            carriedGold: number;
+        };
+    }
+    | {
+        type: 'event';
+        kind: 'sink' | 'hit' | 'respawn';
+        actorName: string;
+        targetName?: string;
+        cause?: 'broadside' | 'ramming' | 'sea';
+        portName?: string;
     }
     | {
         type: 'error';

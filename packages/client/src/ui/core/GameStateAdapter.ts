@@ -21,6 +21,7 @@ import {
   type ShipLifeState,
   type ShipSimState,
   type WindState,
+  type NetShipState
 } from '@black-tide/shared';
 import type { EnvironmentStateSnapshot } from './UIState';
 import { getDefaultShipName, getShipLevel, useGameStore } from '../../store/useGameStore';
@@ -65,7 +66,8 @@ export interface AdapterSources {
     respawnSec: number;
     spawnProtectionSec: number;
     sunkBy: string | null
-  }
+  },
+  getRemoteShips?:() => readonly NetShipState[]
 }
 
 const HUD_INTERVAL_SEC = 1 / 8; // 8 Hz throttled continuous telemetry
@@ -242,6 +244,26 @@ export class GameStateAdapter {
           maxHullHp: aiSpec.maxHullHp,
           distanceM: dist,
           state: ai.state,
+        };
+      }
+    }
+
+    const remotes = this.sources.getRemoteShips?.() ?? [];
+    for (let i = 0; i < remotes.length; i++) {
+      const r = remotes[i];
+      this.blipsBuffer.push({ x: r.x, z: r.z, kind: 'player' });
+      const dist = Math.hypot(r.x - shipSim.x, r.z - shipSim.z);
+      if (dist < bestEnemyDist) {
+        bestEnemyDist = dist;
+        nearestEnemy = {
+          id: r.id,
+          role: 'hunter',
+          label: r.name,
+          shipClass: r.shipClass,
+          hullHp: r.hullHp,
+          maxHullHp: r.maxHullHp,
+          distanceM: dist,
+          state: r.spawnProtectionSec > 0 ? 'SHIELDED' : 'RIVAL',
         };
       }
     }

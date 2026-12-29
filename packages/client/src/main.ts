@@ -65,6 +65,7 @@ import { GameStateAdapter } from './ui/core/GameStateAdapter';
 import { NetworkClient, normalizeWsUrl } from './net/NetworkClient'
 import { RemoteShipsManager } from './net/RemoteShipsManager'
 import { apiBuyOrSelectShip, apiBuyUpgrade, fetchMyProfile } from './net/apiClient'
+import { pushKillFeed, triggerDamageFlash, triggerHitmarker } from './ui/hud/CombatFeedback'
 
 const app = document.getElementById("app")
 if (!app) throw new Error("Missing #app container")
@@ -126,6 +127,22 @@ function connectToMultiplayer(rawWsUrl: string): void {
         status: 'unavailable',
         statusDetail: `Server error: ${msg}`,
       });
+    },
+    onEvent: (ev) => {
+      const myName = displayName;
+      if (ev.kind === 'sink' && ev.targetName) {
+        pushKillFeed(ev.actorName, ev.targetName, ev.cause ?? 'broadside');
+      } else if (ev.kind === 'hit') {
+        if (ev.actorName === myName) triggerHitmarker();
+        if (ev.targetName === myName) triggerDamageFlash();
+      } else if (ev.kind === 'respawn' && ev.portName) {
+        gameBus.emit('ui:notify', {
+          dedupeKey: 'player:respawn',
+          category: 'success',
+          title: `RESPAWNED AT ${ev.portName.toUpperCase()}`,
+          detail: '5s Safe Harbor Shield active.',
+        });
+      }
     },
     onClose: () => {
       if (useGameStore.getState().lobby.status === 'connected' || useGameStore.getState().lobby.status === 'connecting') {
@@ -500,6 +517,16 @@ const engine = new Engine(app, {
         }
 
         if (myNet) {
+          if (snap.self) {
+            playerCombat.portCooldown = snap.self.portCooldown;
+            playerCombat.starboardCooldown = snap.self.starboardCooldown;
+            playerCombat.timber = snap.self.timber;
+            playerCombat.floodWaterKg = snap.self.floodKg;
+            playerCargo.carriedChests = snap.self.carriedChests;
+            playerCargo.carriedGold = snap.self.carriedGold;
+            playerCargo.bankedGold = useGameStore.getState().profile.bankedGold;
+          }
+
           playerCombat.hullHp = myNet.hullHp;
           playerCombat.sailHp = myNet.sailHp;
           playerCombat.sunk = myNet.sunk;
@@ -535,6 +562,7 @@ const engine = new Engine(app, {
             playerCombat.sunk
           );
           cameraDirector.setSpeedMs(playerCombat.sunk ? 0 : Math.abs(shipSim.forwardSpeed));
+
         }
 
         const lanternFactor = Math.max(skyWeather.nightFactor, skyWeather.weather === 'StormSquall' ? 0.8 : 0);
@@ -851,9 +879,9 @@ const engine = new Engine(app, {
         : null;
 
     cameraDirector.update(
-      ship.root,                                                                                                                                                             
-      killerPose ? killerPose.x : shipSim.x,                                                                                                                                 
-      killerPose ? killerPose.y : shipBuoyancy.y,                                                                                                                            
+      ship.root,
+      killerPose ? killerPose.x : shipSim.x,
+      killerPose ? killerPose.y : shipBuoyancy.y,
       killerPose ? killerPose.z : shipSim.z,
       killerPose ? killerPose.yaw : shipSim.yaw,
       envSim.simTime,
@@ -1120,7 +1148,12 @@ const gameStateAdapter = new GameStateAdapter({
           spawnProtectionSec: playerCombat.spawnProtectionSec,
           sunkBy: null,
         },
+  getRemoteShips: () =>
+    isMultiplayer && netClient.latestSnapshot
+      ? netClient.latestSnapshot.ships.filter((s) => s.id !== netClient.playerId && !s.sunk)
+      : []
 });
+
 gameStateAdapter.initWorld();
 
 input.onPress('KeyB', () => {
